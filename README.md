@@ -81,7 +81,7 @@ nearbit/
 │
 ├── public/
 │   ├── index.html
-│   │
+   │
 │   ├── css/
 │   │   ├── reset.css
 │   │   ├── variables.css
@@ -96,13 +96,14 @@ nearbit/
 │   │   ├── users.js
 │   │   └── ui.js
 │   │
-│   └── assets/
-│       └── icons/
 │
 ├── docs/
 │   ├── ARCHITECTURE.md
 │   ├── PROTOCOL.md
 │   └── ROADMAP.md
+│
+├── test/
+│   └── protocol.test.js
 │
 ├── .gitignore
 ├── LICENSE
@@ -115,14 +116,10 @@ nearbit/
 
 Nearbit uses JSON messages over WebSocket.
 
-Example message:
+Example client message (the server injects `sender` from the session; clients never send it):
 
 ```json
-{
-  "type": "message",
-  "sender": "Israel",
-  "content": "Hello!"
-}
+{ "type": "message", "content": "Hello!" }
 ```
 
 Initial event types:
@@ -132,8 +129,10 @@ join
 message
 user_list
 typing
-leave
 ping
+welcome
+system
+pong
 error
 ```
 
@@ -158,6 +157,13 @@ The current alpha supports:
 * Basic message validation
 * Automatic scrolling
 * Basic reconnection handling
+
+## Security warning
+
+Nearbit is an **open LAN room**: there is no authentication and no TLS.
+Anyone on the same network can join with any free display name and read
+the traffic. Never expose the port to the internet (port-forwarding,
+tunnels, public hosting).
 
 ## Security Principles
 
@@ -194,11 +200,9 @@ During development:
 npm run dev
 ```
 
-The default Nearbit port is:
-
-```text
-5050
-```
+The default Nearbit port is `5050`. Override with `PORT` and `HOST`
+environment variables, e.g. `PORT=8080 HOST=127.0.0.1 npm start`.
+Requires Node.js 20 or newer. Run the tests with `npm test`.
 
 ## Development Roadmap
 
@@ -214,9 +218,8 @@ The default Nearbit port is:
 
 ### v0.2
 
-* Typing indicator
+* Multi-user typing indicator
 * Better reconnection
-* Message timestamps
 * Notification sounds
 * System messages
 

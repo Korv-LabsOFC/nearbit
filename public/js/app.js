@@ -19,20 +19,25 @@ const onlineCount = document.querySelector('#online-count');
 const panelCount = document.querySelector('#panel-count');
 let username = '';
 let typingTimer;
+let typingExpiryTimer;
 let socket;
+let joined = false;
+let hasJoinedBefore = false;
+let joinRetries = 0;
 
 joinForm.addEventListener('submit', (event) => {
 	event.preventDefault();
 	username = usernameInput.value.trim();
 	if (!username) return;
 	joinError.textContent = '';
-	joinScreen.classList.add('is-hidden');
-	chatScreen.classList.remove('is-hidden');
+	// Stay on the join screen until the server confirms with `welcome`;
+	// a taken name must not strand the user in a chat they never joined.
 	socket = createSocket({
 		onEvent: handleEvent,
 		onStatus: (state) => {
 			setConnectionStatus(connection, connectionLabel, state);
 			if (state === 'open') socket.send({ type: 'join', username });
+			if (state === 'closed') joined = false;
 		}
 	});
 	socket.connect();
@@ -42,7 +47,10 @@ messageForm.addEventListener('submit', (event) => {
 	event.preventDefault();
 	const content = messageInput.value.trim();
 	if (!content) return;
-	socket.send({ type: 'message', content });
+	if (!joined || !socket.send({ type: 'message', content })) {
+		addMessage(messages, { type: 'system', content: 'Sem conexão com a sala. Sua mensagem não foi enviada.' });
+		return;
+	}
 	messageInput.value = '';
 	socket.send({ type: 'typing', active: false });
 });
@@ -59,14 +67,39 @@ document.querySelector('#leave-button').addEventListener('click', () => {
 });
 
 function handleEvent(event) {
+	if (event.type === 'welcome') {
+		joined = true;
+		hasJoinedBefore = true;
+		joinRetries = 0;
+		joinScreen.classList.add('is-hidden');
+		chatScreen.classList.remove('is-hidden');
+		messageInput.focus();
+		return;
+	}
 	if (event.type === 'message' || event.type === 'system') addMessage(messages, event);
 	if (event.type === 'user_list') {
 		renderUsers(userList, event.users, username);
 		setUserCount([onlineCount], event.users.length);
 		panelCount.textContent = event.users.length;
 	}
-	if (event.type === 'typing' && event.sender !== username) setTyping(typingIndicator, event.sender, event.active);
-	if (event.type === 'error') addMessage(messages, { type: 'system', content: event.message });
+	if (event.type === 'typing' && event.sender !== username) {
+		setTyping(typingIndicator, event.sender, event.active);
+		window.clearTimeout(typingExpiryTimer);
+		if (event.active) {
+			typingExpiryTimer = window.setTimeout(() => setTyping(typingIndicator, event.sender, false), 3000);
+		}
+	}
+	if (event.type === 'error') {
+		if (!joined && !hasJoinedBefore) {
+			joinError.textContent = event.message;
+		} else if (!joined && joinRetries < 5) {
+			// Reconnect raced the old connection: the name may still look taken.
+			joinRetries += 1;
+			window.setTimeout(() => socket?.send({ type: 'join', username }), 1000);
+		} else {
+			addMessage(messages, { type: 'system', content: event.message });
+		}
+	}
 }
 
 usernameInput.focus();

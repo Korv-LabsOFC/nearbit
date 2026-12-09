@@ -1,67 +1,104 @@
 const { WebSocketServer, WebSocket } = require('ws');
-const { MESSAGE_TYPES } = require('../shared/constants');
-const { addClient, forEachClient, getClient, getUsernames, isUsernameTaken, removeClient } = require('./clients');
+const { LIMITS, MESSAGE_TYPES } = require('../shared/constants');
+const { createClientRegistry } = require('./clients');
 const { parseClientMessage, serialize } = require('./protocol');
 
+const HEARTBEAT_MS = 30_000;
+
 function attachWebSocketServer(server) {
-	const websocketServer = new WebSocketServer({ server });
+	const registry = createClientRegistry();
+	const websocketServer = new WebSocketServer({ server, maxPayload: LIMITS.payloadBytes });
 
 	websocketServer.on('connection', (socket) => {
-		addClient(socket, null);
-		socket.on('message', (raw) => handleMessage(socket, raw));
-		socket.on('close', () => handleDisconnect(socket));
-		socket.on('error', () => handleDisconnect(socket));
+		if (registry.size >= LIMITS.clients) {
+			socket.close(1013, 'Server is full');
+			return;
+		}
+		const client = registry.addClient(socket, null);
+		client.isAlive = true;
+		client.eventWindowStart = Date.now();
+		client.eventCount = 0;
+		socket.on('pong', () => { client.isAlive = true; });
+		socket.on('message', (raw) => handleMessage(registry, socket, raw));
+		socket.on('close', () => handleDisconnect(registry, socket));
+		socket.on('error', () => handleDisconnect(registry, socket));
 	});
+
+	const heartbeat = setInterval(() => {
+		registry.forEachClient((client) => {
+			if (!client.isAlive) {
+				client.socket.terminate();
+				return;
+			}
+			client.isAlive = false;
+			client.socket.ping();
+		});
+	}, HEARTBEAT_MS);
+	heartbeat.unref();
+	websocketServer.on('close', () => clearInterval(heartbeat));
 
 	return websocketServer;
 }
 
-function handleMessage(socket, raw) {
+function isRateLimited(client) {
+	const now = Date.now();
+	if (now - client.eventWindowStart >= LIMITS.rateWindowMs) {
+		client.eventWindowStart = now;
+		client.eventCount = 0;
+	}
+	client.eventCount += 1;
+	return client.eventCount > LIMITS.eventsPerWindow;
+}
+
+function handleMessage(registry, socket, raw) {
+	const client = registry.getClient(socket);
+	if (!client) return;
+	if (isRateLimited(client)) return sendError(socket, 'Muitos eventos em pouco tempo. Aguarde um instante.');
+
 	const result = parseClientMessage(raw);
 	if (result.error) return sendError(socket, result.error);
 
-	const client = getClient(socket);
 	const payload = result.value;
-
-	if (payload.type === MESSAGE_TYPES.JOIN) return joinClient(socket, payload.username);
-	if (!client || !client.username) return sendError(socket, 'Entre com um nome antes de enviar eventos.');
+	if (payload.type === MESSAGE_TYPES.JOIN) return joinClient(registry, socket, payload.username);
+	if (!client.username) return sendError(socket, 'Entre com um nome antes de enviar eventos.');
 
 	if (payload.type === MESSAGE_TYPES.MESSAGE) {
-		broadcast(MESSAGE_TYPES.MESSAGE, { sender: client.username, content: payload.content, timestamp: new Date().toISOString() });
+		broadcast(registry, MESSAGE_TYPES.MESSAGE, { sender: client.username, content: payload.content, timestamp: new Date().toISOString() });
 	} else if (payload.type === MESSAGE_TYPES.TYPING) {
-		broadcast(MESSAGE_TYPES.TYPING, { sender: client.username, active: payload.active }, socket);
+		broadcast(registry, MESSAGE_TYPES.TYPING, { sender: client.username, active: payload.active }, socket);
 	} else if (payload.type === MESSAGE_TYPES.PING) {
 		send(socket, MESSAGE_TYPES.PONG);
 	}
 }
 
-function joinClient(socket, username) {
-	const client = getClient(socket);
+function joinClient(registry, socket, username) {
+	const client = registry.getClient(socket);
 	if (!client || client.username) return sendError(socket, 'Esta conexão já entrou no servidor.');
-	if (isUsernameTaken(username)) return sendError(socket, 'Esse nome já está em uso. Escolha outro.');
+	if (registry.isUsernameTaken(username)) return sendError(socket, 'Esse nome já está em uso. Escolha outro.');
 
 	client.username = username;
 	send(socket, MESSAGE_TYPES.WELCOME, { username });
-	broadcast(MESSAGE_TYPES.SYSTEM, { content: `${username} entrou na conversa.` });
-	broadcastUserList();
+	broadcast(registry, MESSAGE_TYPES.SYSTEM, { content: `${username} entrou na conversa.` });
+	broadcastUserList(registry);
 }
 
-function handleDisconnect(socket) {
-	const client = removeClient(socket);
+function handleDisconnect(registry, socket) {
+	const client = registry.removeClient(socket);
 	if (client && client.username) {
-		broadcast(MESSAGE_TYPES.SYSTEM, { content: `${client.username} saiu da conversa.` });
-		broadcastUserList();
+		broadcast(registry, MESSAGE_TYPES.SYSTEM, { content: `${client.username} saiu da conversa.` });
+		broadcastUserList(registry);
 	}
 }
 
-function broadcast(type, data, excludedSocket = null) {
-	forEachClient((client) => {
-		if (client.socket !== excludedSocket) send(client.socket, type, data);
+function broadcast(registry, type, data, excludedSocket = null) {
+	// Only joined clients receive room traffic; merely connecting is not joining.
+	registry.forEachClient((client) => {
+		if (client.username && client.socket !== excludedSocket) send(client.socket, type, data);
 	});
 }
 
-function broadcastUserList() {
-	broadcast(MESSAGE_TYPES.USER_LIST, { users: getUsernames() });
+function broadcastUserList(registry) {
+	broadcast(registry, MESSAGE_TYPES.USER_LIST, { users: registry.getUsernames() });
 }
 
 function send(socket, type, data) {
