@@ -1,9 +1,19 @@
-const PORT = Number(process.env.PORT) || 5050;
+function parsePort(value) {
+	if (value === undefined || value === '') return 5050;
+	const port = Number(value);
+	return Number.isInteger(port) && port >= 0 && port <= 65535 ? port : 5050;
+}
+
+const PORT = parsePort(process.env.PORT);
 const HOST = process.env.HOST || '0.0.0.0';
 
 const LIMITS = Object.freeze({
 	username: 24,
-	message: 500
+	message: 500,
+	payloadBytes: 16 * 1024,
+	clients: 100,
+	eventsPerWindow: 60,
+	rateWindowMs: 10_000
 });
 
 const MESSAGE_TYPES = Object.freeze({
@@ -11,7 +21,6 @@ const MESSAGE_TYPES = Object.freeze({
 	MESSAGE: 'message',
 	USER_LIST: 'user_list',
 	TYPING: 'typing',
-	LEAVE: 'leave',
 	PING: 'ping',
 	PONG: 'pong',
 	WELCOME: 'welcome',
@@ -19,4 +28,4 @@ const MESSAGE_TYPES = Object.freeze({
 	ERROR: 'error'
 });
 
-module.exports = { HOST, LIMITS, MESSAGE_TYPES, PORT };
+module.exports = { HOST, LIMITS, MESSAGE_TYPES, PORT, parsePort };
