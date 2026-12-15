@@ -151,6 +151,7 @@ The current alpha supports:
 * Real-time messaging
 * Online user list
 * Join and leave events
+* Multi-user typing indicator
 * Connection status
 * Responsive mobile interface
 * Responsive desktop interface

@@ -15,7 +15,7 @@
 * Histórico temporário durante a sessão
 * Timestamps com preferência de idioma do navegador
 * Sons e notificações opcionais
-* Indicador de digitação com múltiplos usuários
+* [x] Indicador de digitação com múltiplos usuários
 
 ## v0.3
 

@@ -25,7 +25,7 @@ O navegador é uma aplicação Vanilla JavaScript dividida por responsabilidade:
 * `socket.js` controla conexão, eventos e reconexão.
 * `messages.js` cria mensagens com `textContent`.
 * `users.js` renderiza a lista de pessoas online.
-* `ui.js` atualiza status, contadores e digitação.
+* `ui.js` atualiza status, contadores e a lista de participantes que estão digitando.
 * `app.js` coordena formulários e estado da tela.
 
 Não há banco de dados: mensagens são transmitidas em tempo real e não persistem quando o servidor é reiniciado.
