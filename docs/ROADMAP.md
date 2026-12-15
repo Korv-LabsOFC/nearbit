@@ -13,7 +13,7 @@
 ## v0.2
 
 * [x] Histórico temporário durante a sessão
-* Timestamps com preferência de idioma do navegador
+* [x] Timestamps com preferência de idioma do navegador
 * Sons e notificações opcionais
 * Indicador de digitação com múltiplos usuários
 

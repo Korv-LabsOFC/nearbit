@@ -79,6 +79,14 @@ test('health endpoint responds', async (t) => {
   assert.equal(body.status, 'ok');
 });
 
+test('serves the browser time helper as JavaScript', async (t) => {
+  const url = await startTestServer(t);
+  const response = await fetch(url.replace('ws://', 'http://') + '/js/time.mjs');
+
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type') || '', /javascript/);
+});
+
 test('new clients receive only the latest 50 messages from the current session', async (t) => {
   const url = await startTestServer(t);
   const sender = await connect(url);
