@@ -46,6 +46,11 @@
 							</div>
 							<span class="online-count" id="online-count">0 online</span>
 						</div>
+						<div class="alert-settings" role="group" aria-label="Preferências de alertas">
+							<label><input id="sound-toggle" type="checkbox"><span>Som</span></label>
+							<label><input id="notification-toggle" type="checkbox"><span>Notificações</span></label>
+						</div>
+						<p class="alert-status" id="alert-status" role="status" aria-live="polite"></p>
 						<div class="messages" id="messages" aria-live="polite" aria-label="Mensagens"></div>
 						<p class="typing" id="typing-indicator" aria-live="polite"></p>
 						<form class="message-form" id="message-form">
@@ -63,5 +68,6 @@
 			</section>
 		</main>
 		<script type="module" src="/js/app.js"></script>
+		<script type="module" src="/js/alerts.js"></script>
 	</body>
 </html>

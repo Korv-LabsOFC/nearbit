@@ -1,0 +1,111 @@
+import {
+  loadPreferences,
+  requestNotificationPermission,
+  savePreferences,
+  shouldAlertForMessage,
+  shouldShowBrowserNotification
+} from './preferences.mjs';
+import { enableIncomingMessageSound, playIncomingMessageSound } from './sound.mjs';
+
+const messages = document.querySelector('#messages');
+const usernameInput = document.querySelector('#username');
+const soundToggle = document.querySelector('#sound-toggle');
+const notificationToggle = document.querySelector('#notification-toggle');
+const alertStatus = document.querySelector('#alert-status');
+
+if (messages && usernameInput && soundToggle && notificationToggle && alertStatus) {
+  const notificationApi = typeof window.Notification === 'function' ? window.Notification : null;
+  const preferences = loadPreferences();
+  let alertsReady = false;
+
+  if (preferences.notifications && notificationApi?.permission !== 'granted') {
+    preferences.notifications = false;
+    savePreferences(preferences);
+  }
+
+  soundToggle.checked = preferences.sounds;
+  notificationToggle.checked = preferences.notifications;
+
+  function showStatus(message) {
+    alertStatus.textContent = message;
+  }
+
+  function persistStatus(message) {
+    showStatus(savePreferences(preferences)
+      ? message
+      : `${message} A preferência vale apenas até esta página ser fechada.`);
+  }
+
+  soundToggle.addEventListener('change', async () => {
+    if (!soundToggle.checked) {
+      preferences.sounds = false;
+      persistStatus('Som desativado.');
+      return;
+    }
+
+    soundToggle.disabled = true;
+    const enabled = await enableIncomingMessageSound(window.AudioContext || window.webkitAudioContext);
+    soundToggle.disabled = false;
+    if (!enabled) {
+      soundToggle.checked = false;
+      preferences.sounds = false;
+      persistStatus('Não foi possível ativar o som neste navegador.');
+      return;
+    }
+
+    preferences.sounds = true;
+    persistStatus('Som ativado.');
+  });
+
+  notificationToggle.addEventListener('change', async () => {
+    if (!notificationToggle.checked) {
+      preferences.notifications = false;
+      persistStatus('Notificações desativadas.');
+      return;
+    }
+
+    notificationToggle.disabled = true;
+    const permission = await requestNotificationPermission(notificationApi);
+    notificationToggle.disabled = false;
+    if (permission !== 'granted') {
+      notificationToggle.checked = false;
+      preferences.notifications = false;
+      persistStatus(permission === 'denied'
+        ? 'Permita notificações nas configurações do navegador para ativá-las.'
+        : 'Notificações não estão disponíveis neste navegador.');
+      return;
+    }
+
+    preferences.notifications = true;
+    persistStatus('Notificações ativadas.');
+  });
+
+  messages.addEventListener('nearbit:session-start', () => {
+    alertsReady = false;
+  });
+
+  messages.addEventListener('nearbit:chat-entry-added', (event) => {
+    const message = event.detail;
+    if (message?.type === 'system') {
+      alertsReady = true;
+      return;
+    }
+    if (message?.type !== 'message' || !shouldAlertForMessage({
+      ready: alertsReady,
+      isOwnMessage: message.sender === usernameInput.value.trim()
+    })) return;
+
+    if (preferences.sounds) playIncomingMessageSound();
+    if (shouldShowBrowserNotification({
+      enabled: preferences.notifications,
+      hidden: document.hidden,
+      permission: notificationApi?.permission
+    })) {
+      try {
+        new notificationApi(message.sender, { body: message.content });
+      } catch {
+        showStatus('Não foi possível exibir a notificação neste momento.');
+      }
+    }
+  });
+}
