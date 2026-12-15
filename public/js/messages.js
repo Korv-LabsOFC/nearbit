@@ -19,6 +19,9 @@ export function addMessage(container, payload) {
 	}
 
 	container.append(element);
+	if (payload.type === 'message' || payload.type === 'system') {
+		container.dispatchEvent(new CustomEvent('nearbit:chat-entry-added', { detail: payload }));
+	}
 	container.scrollTop = container.scrollHeight;
 }
 

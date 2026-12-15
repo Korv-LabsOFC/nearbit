@@ -91,8 +91,11 @@ nearbit/
 │   │
 │   ├── js/
 │   │   ├── app.js
+│   │   ├── alerts.js
 │   │   ├── socket.js
 │   │   ├── messages.js
+│   │   ├── preferences.mjs
+│   │   ├── sound.mjs
 │   │   ├── users.js
 │   │   └── ui.js
 │   │
@@ -102,8 +105,9 @@ nearbit/
 │   ├── PROTOCOL.md
 │   └── ROADMAP.md
 │
-├── test/
-│   └── protocol.test.js
+	├── test/
+	│   ├── alerts.test.js
+	│   └── protocol.test.js
 │
 ├── .gitignore
 ├── LICENSE
@@ -157,6 +161,12 @@ The current alpha supports:
 * Basic message validation
 * Automatic scrolling
 * Basic reconnection handling
+* Optional incoming-message sounds
+* Optional browser notifications
+
+## Optional alerts
+
+Incoming-message sounds and browser notifications can be enabled independently in the chat. Both start disabled; notification permission is requested only when you turn that option on, and notifications appear only while the chat tab is hidden. Preferences are saved in this browser. The sound is synthesized locally and adds no external media or package dependency.
 
 ## Security warning
 
@@ -220,7 +230,7 @@ Requires Node.js 20 or newer. Run the tests with `npm test`.
 
 * Multi-user typing indicator
 * Better reconnection
-* Notification sounds
+* Optional notification sounds and browser notifications
 * System messages
 
 ### v0.3
@@ -233,7 +243,6 @@ Requires Node.js 20 or newer. Run the tests with `npm test`.
 ### v0.4
 
 * PWA support
-* Browser notifications
 * Installable mobile interface
 
 ### Future

@@ -71,6 +71,7 @@ function handleEvent(event) {
 		joined = true;
 		hasJoinedBefore = true;
 		joinRetries = 0;
+		messages.dispatchEvent(new CustomEvent('nearbit:session-start'));
 		joinScreen.classList.add('is-hidden');
 		chatScreen.classList.remove('is-hidden');
 		messageInput.focus();

@@ -13,6 +13,11 @@
 .message { display: grid; grid-template-columns: 110px 1fr; gap: 20px; padding: 15px 0; border-top: 1px solid rgba(217, 216, 206, .75); }
 .message-meta { color: var(--muted); font: 11px Arial, sans-serif; }
 .message-author { display: block; margin-bottom: 4px; color: var(--ink); font-weight: 700; }
+.alert-settings { display: flex; flex-wrap: wrap; gap: 16px; margin: 0 0 4px; font: 12px Arial, sans-serif; }
+.alert-settings label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); cursor: pointer; }
+.alert-settings input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent-dark); }
+.alert-settings input:focus-visible { outline: 2px solid var(--accent-dark); outline-offset: 2px; }
+.alert-status { min-height: 16px; margin: 0 0 4px; color: var(--muted); font: 11px/1.4 Arial, sans-serif; }
 .message-content { margin: 0; overflow-wrap: anywhere; font-size: 1rem; line-height: 1.5; }
 .message.system { display: block; border-top: 0; color: var(--muted); font: italic 13px Arial, sans-serif; }
 .typing { min-height: 18px; margin: 0 0 4px; color: var(--muted); font: italic 12px Arial, sans-serif; }
