@@ -26,23 +26,36 @@ let socket;
 let joined = false;
 let hasJoinedBefore = false;
 let joinRetries = 0;
+let joinPending = false;
 
 joinForm.addEventListener('submit', (event) => {
 	event.preventDefault();
+	if (joinPending || hasJoinedBefore) return;
 	username = usernameInput.value.trim();
 	if (!username) return;
+	joinPending = true;
 	joinError.textContent = '';
 	// Stay on the join screen until the server confirms with `welcome`;
 	// a taken name must not strand the user in a chat they never joined.
-	socket = createSocket({
-		onEvent: handleEvent,
+	const previousSocket = socket;
+	let attemptSocket;
+	attemptSocket = createSocket({
+		onEvent: (message) => {
+			if (socket === attemptSocket) handleEvent(message);
+		},
 		onStatus: (state) => {
+			if (socket !== attemptSocket) return;
 			setConnectionStatus(connection, connectionLabel, state);
-			if (state === 'open') socket.send({ type: 'join', username });
-			if (state === 'closed') joined = false;
+			if (state === 'open') attemptSocket.send({ type: 'join', username });
+			if (state === 'closed') {
+				joined = false;
+				if (!hasJoinedBefore) joinPending = false;
+			}
 		}
 	});
-	socket.connect();
+	socket = attemptSocket;
+	previousSocket?.close();
+	attemptSocket.connect();
 });
 
 messageForm.addEventListener('submit', (event) => {
@@ -72,6 +85,7 @@ function handleEvent(event) {
 	if (event.type === 'welcome') {
 		joined = true;
 		hasJoinedBefore = true;
+		joinPending = false;
 		joinRetries = 0;
 		messages.dispatchEvent(new CustomEvent('nearbit:session-start'));
 		joinScreen.classList.add('is-hidden');
@@ -111,6 +125,8 @@ function handleEvent(event) {
 	if (event.type === 'error') {
 		if (!joined && !hasJoinedBefore) {
 			joinError.textContent = event.message;
+			joinPending = false;
+			socket?.close();
 		} else if (!joined && joinRetries < 5) {
 			// Reconnect raced the old connection: the name may still look taken.
 			joinRetries += 1;
