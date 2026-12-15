@@ -153,6 +153,7 @@ The current alpha supports:
 * Username selection
 * Joining a Nearbit server
 * Real-time messaging
+* Replay of the latest 50 messages to clients joining during the current server session; the in-memory history is cleared on restart
 * Online user list
 * Join and leave events
 * Connection status

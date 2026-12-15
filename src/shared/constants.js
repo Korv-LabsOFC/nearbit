@@ -12,6 +12,7 @@ const LIMITS = Object.freeze({
 	message: 500,
 	payloadBytes: 16 * 1024,
 	clients: 100,
+	historyMessages: 50,
 	eventsPerWindow: 60,
 	rateWindowMs: 10_000
 });
