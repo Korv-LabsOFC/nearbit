@@ -28,7 +28,7 @@ O navegador é uma aplicação Vanilla JavaScript dividida por responsabilidade:
 * `ui.js` atualiza status, contadores e digitação.
 * `app.js` coordena formulários e estado da tela.
 
-Não há banco de dados: mensagens são transmitidas em tempo real e não persistem quando o servidor é reiniciado.
+Não há banco de dados: o servidor mantém em memória apenas as 50 mensagens mais recentes para reproduzi-las a quem entra durante a mesma execução. O buffer é apagado quando o processo reinicia; nenhuma mensagem é persistida em disco.
 
 ## Segurança básica
 

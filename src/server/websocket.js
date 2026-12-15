@@ -8,6 +8,7 @@ const HEARTBEAT_MS = 30_000;
 function attachWebSocketServer(server) {
 	const registry = createClientRegistry();
 	const websocketServer = new WebSocketServer({ server, maxPayload: LIMITS.payloadBytes });
+	const messageHistory = [];
 
 	websocketServer.on('connection', (socket) => {
 		if (registry.size >= LIMITS.clients) {
@@ -19,7 +20,7 @@ function attachWebSocketServer(server) {
 		client.eventWindowStart = Date.now();
 		client.eventCount = 0;
 		socket.on('pong', () => { client.isAlive = true; });
-		socket.on('message', (raw) => handleMessage(registry, socket, raw));
+		socket.on('message', (raw) => handleMessage(registry, socket, raw, messageHistory));
 		socket.on('close', () => handleDisconnect(registry, socket));
 		socket.on('error', () => handleDisconnect(registry, socket));
 	});
@@ -50,7 +51,7 @@ function isRateLimited(client) {
 	return client.eventCount > LIMITS.eventsPerWindow;
 }
 
-function handleMessage(registry, socket, raw) {
+function handleMessage(registry, socket, raw, messageHistory) {
 	const client = registry.getClient(socket);
 	if (!client) return;
 	if (isRateLimited(client)) return sendError(socket, 'Muitos eventos em pouco tempo. Aguarde um instante.');
@@ -59,11 +60,14 @@ function handleMessage(registry, socket, raw) {
 	if (result.error) return sendError(socket, result.error);
 
 	const payload = result.value;
-	if (payload.type === MESSAGE_TYPES.JOIN) return joinClient(registry, socket, payload.username);
+	if (payload.type === MESSAGE_TYPES.JOIN) return joinClient(registry, socket, payload.username, messageHistory);
 	if (!client.username) return sendError(socket, 'Entre com um nome antes de enviar eventos.');
 
 	if (payload.type === MESSAGE_TYPES.MESSAGE) {
-		broadcast(registry, MESSAGE_TYPES.MESSAGE, { sender: client.username, content: payload.content, timestamp: new Date().toISOString() });
+		const message = { sender: client.username, content: payload.content, timestamp: new Date().toISOString() };
+		messageHistory.push(message);
+		if (messageHistory.length > LIMITS.historyMessages) messageHistory.shift();
+		broadcast(registry, MESSAGE_TYPES.MESSAGE, message);
 	} else if (payload.type === MESSAGE_TYPES.TYPING) {
 		broadcast(registry, MESSAGE_TYPES.TYPING, { sender: client.username, active: payload.active }, socket);
 	} else if (payload.type === MESSAGE_TYPES.PING) {
@@ -71,13 +75,14 @@ function handleMessage(registry, socket, raw) {
 	}
 }
 
-function joinClient(registry, socket, username) {
+function joinClient(registry, socket, username, messageHistory) {
 	const client = registry.getClient(socket);
 	if (!client || client.username) return sendError(socket, 'Esta conexão já entrou no servidor.');
 	if (registry.isUsernameTaken(username)) return sendError(socket, 'Esse nome já está em uso. Escolha outro.');
 
 	client.username = username;
 	send(socket, MESSAGE_TYPES.WELCOME, { username });
+	for (const message of messageHistory) send(socket, MESSAGE_TYPES.MESSAGE, message);
 	broadcast(registry, MESSAGE_TYPES.SYSTEM, { content: `${username} entrou na conversa.` });
 	broadcastUserList(registry);
 }

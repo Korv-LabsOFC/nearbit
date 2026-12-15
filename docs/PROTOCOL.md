@@ -56,3 +56,7 @@ Lista de usuários:
 ```
 
 Os demais eventos são `system` (`content`), `typing` (`sender` e `active`), `pong` e `error` (`message`).
+
+## Histórico da sessão
+
+Depois de `welcome`, quem entra recebe até as 50 mensagens mais recentes como eventos `message` comuns, em ordem cronológica. O histórico existe somente na memória do servidor e é apagado quando o processo reinicia; eventos de sistema não são armazenados.

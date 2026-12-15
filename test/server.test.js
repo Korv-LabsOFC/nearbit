@@ -34,6 +34,16 @@ async function waitFor(socket, type, timeoutMs = 2000) {
   throw new Error(`Timed out waiting for ${type}; got ${JSON.stringify(socket.events)}`);
 }
 
+async function waitForCount(socket, type, count, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const found = socket.events.filter((event) => event.type === type);
+    if (found.length >= count) return found;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`Timed out waiting for ${count} ${type} events; got ${JSON.stringify(socket.events)}`);
+}
+
 test('join flow: welcome, duplicate name rejected, broadcast only to joined', async (t) => {
   const url = await startTestServer(t);
   const ana = await connect(url);
@@ -67,4 +77,28 @@ test('health endpoint responds', async (t) => {
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
   const body = await response.json();
   assert.equal(body.status, 'ok');
+});
+
+test('new clients receive only the latest 50 messages from the current session', async (t) => {
+  const url = await startTestServer(t);
+  const sender = await connect(url);
+  const newcomer = await connect(url);
+  t.after(() => [sender, newcomer].forEach((socket) => socket.terminate()));
+
+  sender.send(JSON.stringify({ type: 'join', username: 'Ana' }));
+  await waitFor(sender, 'welcome');
+  for (let index = 0; index < 51; index += 1) {
+    sender.send(JSON.stringify({ type: 'message', content: `msg-${index}` }));
+  }
+  await waitForCount(sender, 'message', 51);
+
+  newcomer.send(JSON.stringify({ type: 'join', username: 'Bia' }));
+  await waitFor(newcomer, 'welcome');
+  const replay = await waitForCount(newcomer, 'message', 50);
+
+  const welcomeIndex = newcomer.events.findIndex((event) => event.type === 'welcome');
+  const firstReplayIndex = newcomer.events.findIndex((event) => event.type === 'message');
+  assert.deepEqual(replay.map((message) => message.content), Array.from({ length: 50 }, (_, index) => `msg-${index + 1}`));
+  assert.ok(firstReplayIndex > welcomeIndex);
+  assert.ok(replay.every((message) => Number.isFinite(Date.parse(message.timestamp))));
 });
