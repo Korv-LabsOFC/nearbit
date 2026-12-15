@@ -156,6 +156,7 @@ The current alpha supports:
 * Replay of the latest 50 messages to clients joining during the current server session; the in-memory history is cleared on restart
 * Online user list
 * Join and leave events
+* Multi-user typing indicator
 * Connection status
 * Responsive mobile interface
 * Responsive desktop interface

@@ -1,11 +1,13 @@
+import { formatTypingUsers } from './typing.mjs';
+
 export function setConnectionStatus(element, label, state) {
 	element.classList.toggle('is-online', state === 'open');
 	element.classList.toggle('is-offline', state !== 'open');
 	label.textContent = state === 'open' ? 'Conectado' : state === 'connecting' ? 'Conectando' : 'Reconectando';
 }
 
-export function setTyping(element, sender, active) {
-	element.textContent = active ? `${sender} está escrevendo...` : '';
+export function setTyping(element, users) {
+	element.textContent = formatTypingUsers(users);
 }
 
 export function setUserCount(countElements, count) {

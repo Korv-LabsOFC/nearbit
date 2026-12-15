@@ -2,6 +2,7 @@ import { createSocket } from './socket.js';
 import { addMessage } from './messages.js';
 import { renderUsers } from './users.js';
 import { setConnectionStatus, setTyping, setUserCount } from './ui.js';
+import { updateTypingUsers } from './typing.mjs';
 
 const joinScreen = document.querySelector('#join-screen');
 const chatScreen = document.querySelector('#chat-screen');
@@ -19,7 +20,8 @@ const onlineCount = document.querySelector('#online-count');
 const panelCount = document.querySelector('#panel-count');
 let username = '';
 let typingTimer;
-let typingExpiryTimer;
+const typingExpiryTimers = new Map();
+const typingUsers = new Set();
 let socket;
 let joined = false;
 let hasJoinedBefore = false;
@@ -79,17 +81,33 @@ function handleEvent(event) {
 	}
 	if (event.type === 'message' || event.type === 'system') addMessage(messages, event);
 	if (event.type === 'user_list') {
-		renderUsers(userList, event.users, username);
-		setUserCount([onlineCount], event.users.length);
-		panelCount.textContent = event.users.length;
-	}
-	if (event.type === 'typing' && event.sender !== username) {
-		setTyping(typingIndicator, event.sender, event.active);
-		window.clearTimeout(typingExpiryTimer);
-		if (event.active) {
-			typingExpiryTimer = window.setTimeout(() => setTyping(typingIndicator, event.sender, false), 3000);
+			renderUsers(userList, event.users, username);
+			setUserCount([onlineCount], event.users.length);
+			panelCount.textContent = event.users.length;
+			for (const sender of typingUsers) {
+				if (!event.users.includes(sender)) {
+					typingUsers.delete(sender);
+					window.clearTimeout(typingExpiryTimers.get(sender));
+					typingExpiryTimers.delete(sender);
+				}
+			}
+			setTyping(typingIndicator, typingUsers);
 		}
-	}
+		if (event.type === 'typing' && event.sender !== username) {
+			updateTypingUsers(typingUsers, event.sender, event.active);
+			setTyping(typingIndicator, typingUsers);
+			window.clearTimeout(typingExpiryTimers.get(event.sender));
+			if (event.active) {
+				const timer = window.setTimeout(() => {
+					updateTypingUsers(typingUsers, event.sender, false);
+					typingExpiryTimers.delete(event.sender);
+					setTyping(typingIndicator, typingUsers);
+				}, 3000);
+				typingExpiryTimers.set(event.sender, timer);
+			} else {
+				typingExpiryTimers.delete(event.sender);
+			}
+		}
 	if (event.type === 'error') {
 		if (!joined && !hasJoinedBefore) {
 			joinError.textContent = event.message;
