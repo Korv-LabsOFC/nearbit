@@ -4,8 +4,13 @@ function parsePort(value) {
 	return Number.isInteger(port) && port >= 0 && port <= 65535 ? port : 5050;
 }
 
+function parseHost(value) {
+	if (typeof value !== 'string' || value.trim() === '') return '0.0.0.0';
+	return value.trim();
+}
+
 const PORT = parsePort(process.env.PORT);
-const HOST = process.env.HOST || '0.0.0.0';
+const HOST = parseHost(process.env.HOST);
 
 const LIMITS = Object.freeze({
 	username: 24,
@@ -29,4 +34,4 @@ const MESSAGE_TYPES = Object.freeze({
 	ERROR: 'error'
 });
 
-module.exports = { HOST, LIMITS, MESSAGE_TYPES, PORT, parsePort };
+module.exports = { HOST, LIMITS, MESSAGE_TYPES, PORT, parseHost, parsePort };
