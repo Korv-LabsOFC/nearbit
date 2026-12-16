@@ -74,7 +74,8 @@ test('health endpoint responds with security headers', async (t) => {
   const url = await startTestServer(t);
   const response = await fetch(url.replace('ws://', 'http://') + '/health');
   assert.equal(response.status, 200);
-  assert.equal(response.headers.get('content-security-policy'), "default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data:");
+  assert.equal(response.headers.get('content-security-policy'), "default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data:; frame-ancestors 'none'");
+  assert.equal(response.headers.get('x-frame-options'), 'DENY');
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
   assert.equal(response.headers.get('x-powered-by'), null);
