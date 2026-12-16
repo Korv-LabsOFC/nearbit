@@ -48,7 +48,8 @@ export function shouldShowBrowserNotification({ enabled, hidden, permission }) {
   return enabled === true && hidden === true && permission === 'granted';
 }
 
-export async function requestNotificationPermission(notificationApi) {
+export async function requestNotificationPermission(notificationApi, isSecureContext) {
+  if (isSecureContext !== true) return 'insecure-context';
   if (!notificationApi) return 'unsupported';
 
   try {

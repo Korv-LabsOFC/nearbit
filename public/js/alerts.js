@@ -15,10 +15,12 @@ const alertStatus = document.querySelector('#alert-status');
 
 if (messages && usernameInput && soundToggle && notificationToggle && alertStatus) {
   const notificationApi = typeof window.Notification === 'function' ? window.Notification : null;
+  const secureContext = window.isSecureContext === true;
+  const insecureContextStatus = 'O navegador só permite solicitar notificações do sistema em HTTPS ou localhost/loopback. As mensagens continuam visíveis nesta conversa enquanto a página estiver aberta.';
   const preferences = loadPreferences();
   let alertsReady = false;
 
-  if (preferences.notifications && notificationApi?.permission !== 'granted') {
+  if (preferences.notifications && (!secureContext || notificationApi?.permission !== 'granted')) {
     preferences.notifications = false;
     savePreferences(preferences);
   }
@@ -35,6 +37,8 @@ if (messages && usernameInput && soundToggle && notificationToggle && alertStatu
       ? message
       : `${message} A preferência vale apenas até esta página ser fechada.`);
   }
+
+  if (!secureContext) showStatus(insecureContextStatus);
 
   soundToggle.addEventListener('change', async () => {
     if (!soundToggle.checked) {
@@ -65,14 +69,16 @@ if (messages && usernameInput && soundToggle && notificationToggle && alertStatu
     }
 
     notificationToggle.disabled = true;
-    const permission = await requestNotificationPermission(notificationApi);
+    const permission = await requestNotificationPermission(notificationApi, secureContext);
     notificationToggle.disabled = false;
     if (permission !== 'granted') {
       notificationToggle.checked = false;
       preferences.notifications = false;
       persistStatus(permission === 'denied'
         ? 'Permita notificações nas configurações do navegador para ativá-las.'
-        : 'Notificações não estão disponíveis neste navegador.');
+        : permission === 'insecure-context'
+          ? insecureContextStatus
+          : 'Notificações não estão disponíveis neste navegador.');
       return;
     }
 

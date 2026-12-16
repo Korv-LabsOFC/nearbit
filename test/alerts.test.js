@@ -53,11 +53,23 @@ test('notification permission is requested only from the default state', async (
     permission: 'default',
     async requestPermission() { requests += 1; return 'granted'; }
   };
-  assert.equal(await requestNotificationPermission(pending), 'granted');
+  assert.equal(await requestNotificationPermission(pending, true), 'granted');
   assert.equal(requests, 1);
-  assert.equal(await requestNotificationPermission({ permission: 'denied', requestPermission() { requests += 1; } }), 'denied');
+  assert.equal(await requestNotificationPermission({ permission: 'denied', requestPermission() { requests += 1; } }, true), 'denied');
   assert.equal(requests, 1);
-  assert.equal(await requestNotificationPermission(null), 'unsupported');
+  assert.equal(await requestNotificationPermission(null, true), 'unsupported');
+});
+
+test('notification permission is not requested in an insecure context', async () => {
+  const { requestNotificationPermission } = await loadPreferencesTools();
+  let requests = 0;
+  const pending = {
+    permission: 'default',
+    async requestPermission() { requests += 1; return 'granted'; }
+  };
+
+  assert.equal(await requestNotificationPermission(pending, false), 'insecure-context');
+  assert.equal(requests, 0);
 });
 
 test('incoming message sound is silent until enabled and then plays a short tone', async () => {
