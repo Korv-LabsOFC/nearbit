@@ -114,9 +114,15 @@ test('a rejected join can be retried without duplicate or stale sockets', async 
 	const joinError = document.querySelector('#join-error');
 	const submitJoin = () => joinForm.dispatch('submit');
 
+	usernameInput.value = '   ';
+	submitJoin();
+	assert.equal(FakeWebSocket.instances.length, 0);
+	assert.equal(joinError.textContent, 'O nome de usuário não pode ficar vazio.');
+
 	usernameInput.value = 'Ana';
 	submitJoin();
 	assert.equal(FakeWebSocket.instances.length, 1);
+	assert.equal(joinError.textContent, '');
 	const firstSocket = FakeWebSocket.instances[0];
 
 	// Repeated clicks while the first join is pending must not open another socket.
