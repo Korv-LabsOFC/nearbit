@@ -70,11 +70,14 @@ test('join flow: welcome, duplicate name rejected, broadcast only to joined', as
   assert.equal(lurker.events.filter((e) => e.type === 'user_list').length, 0);
 });
 
-test('health endpoint responds', async (t) => {
+test('health endpoint responds with security headers', async (t) => {
   const url = await startTestServer(t);
   const response = await fetch(url.replace('ws://', 'http://') + '/health');
   assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-security-policy'), "default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data:");
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal(response.headers.get('x-powered-by'), null);
   const body = await response.json();
   assert.equal(body.status, 'ok');
 });
