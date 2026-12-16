@@ -1,5 +1,5 @@
 function parsePort(value) {
-	if (value === undefined || value === '') return 5050;
+	if (value === undefined || (typeof value === 'string' && value.trim() === '')) return 5050;
 	const port = Number(value);
 	return Number.isInteger(port) && port >= 0 && port <= 65535 ? port : 5050;
 }
