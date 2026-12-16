@@ -69,45 +69,48 @@ After loading the interface, clients communicate through WebSocket connections.
 
 ```text
 nearbit/
-├── src/
-│   ├── server/
-│   │   ├── index.js
-│   │   ├── websocket.js
-│   │   ├── clients.js
-│   │   └── protocol.js
-│   │
-│   └── shared/
-│       └── constants.js
-│
-├── public/
-│   ├── index.html
-   │
-│   ├── css/
-│   │   ├── reset.css
-│   │   ├── variables.css
-│   │   ├── layout.css
-│   │   ├── components.css
-│   │   └── responsive.css
-│   │
-│   ├── js/
-│   │   ├── app.js
-│   │   ├── alerts.js
-│   │   ├── socket.js
-│   │   ├── messages.js
-│   │   ├── preferences.mjs
-│   │   ├── sound.mjs
-│   │   ├── users.js
-│   │   └── ui.js
-│   │
-│
+├── .github/
+│   ├── dependabot.yml
+│   └── workflows/
+│       └── test.yml
 ├── docs/
 │   ├── ARCHITECTURE.md
 │   ├── PROTOCOL.md
 │   └── ROADMAP.md
-│
-	├── test/
-	│   ├── alerts.test.js
-	│   └── protocol.test.js
+├── public/
+│   ├── css/
+│   │   ├── components.css
+│   │   ├── layout.css
+│   │   ├── reset.css
+│   │   ├── responsive.css
+│   │   └── variables.css
+│   ├── js/
+│   │   ├── alerts.js
+│   │   ├── app.js
+│   │   ├── messages.js
+│   │   ├── preferences.mjs
+│   │   ├── socket.js
+│   │   ├── sound.mjs
+│   │   ├── time.mjs
+│   │   ├── typing.mjs
+│   │   ├── ui.js
+│   │   └── users.js
+│   └── index.html
+├── src/
+│   ├── server/
+│   │   ├── clients.js
+│   │   ├── index.js
+│   │   ├── protocol.js
+│   │   └── websocket.js
+│   └── shared/
+│       └── constants.js
+├── test/
+│   ├── alerts.test.js
+│   ├── join-retry.test.js
+│   ├── protocol.test.js
+│   ├── server.test.js
+│   ├── time.test.js
+│   └── typing.test.js
 │
 ├── .gitignore
 ├── LICENSE
