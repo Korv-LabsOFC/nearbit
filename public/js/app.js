@@ -32,7 +32,10 @@ joinForm.addEventListener('submit', (event) => {
 	event.preventDefault();
 	if (joinPending || hasJoinedBefore) return;
 	username = usernameInput.value.trim();
-	if (!username) return;
+	if (!username) {
+		joinError.textContent = 'O nome de usuário não pode ficar vazio.';
+		return;
+	}
 	joinPending = true;
 	joinError.textContent = '';
 	// Stay on the join screen until the server confirms with `welcome`;
