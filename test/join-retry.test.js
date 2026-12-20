@@ -82,6 +82,11 @@ class FakeWebSocket {
 		this.readyState = FakeWebSocket.CLOSED;
 		this.emit('close');
 	}
+	failBeforeOpen() {
+		this.readyState = FakeWebSocket.CLOSED;
+		this.emit('error');
+		this.emit('close');
+	}
 	close() {
 		this.closeCalls += 1;
 		this.readyState = FakeWebSocket.CLOSED;
@@ -266,4 +271,81 @@ test('returns to the join form after rejoin retries are exhausted, without reloa
 	assert.equal(chatScreen.classList.values.has('is-hidden'), false);
 	assert.equal(connectionLabel.textContent, 'Conectado');
 	assert.equal(messages.children.length, 0);
+});
+
+test('returns to the join form after five automatic WebSocket handshake retries fail', async (t) => {
+	const elements = new Map();
+	const document = {
+		querySelector(selector) {
+			if (!elements.has(selector)) elements.set(selector, new FakeElement());
+			return elements.get(selector);
+		},
+		createElement() { return new FakeElement(); }
+	};
+	let nextTimer = 1;
+	const timers = new Map();
+	const window = {
+		location: { protocol: 'http:', host: 'nearbit.test' },
+		setTimeout(callback) {
+			const id = nextTimer++;
+			timers.set(id, callback);
+			return id;
+		},
+		clearTimeout(id) { timers.delete(id); },
+		reload() {}
+	};
+	const previousGlobals = {
+		document: globalThis.document,
+		window: globalThis.window,
+		WebSocket: globalThis.WebSocket,
+		CustomEvent: globalThis.CustomEvent
+	};
+	globalThis.document = document;
+	globalThis.window = window;
+	globalThis.WebSocket = FakeWebSocket;
+	globalThis.CustomEvent = FakeCustomEvent;
+	FakeWebSocket.instances = [];
+	t.after(() => {
+		for (const [key, value] of Object.entries(previousGlobals)) {
+			if (value === undefined) delete globalThis[key];
+			else globalThis[key] = value;
+		}
+	});
+
+	await import('../public/js/app.js?handshake-recovery');
+	const joinForm = document.querySelector('#join-form');
+	const joinScreen = document.querySelector('#join-screen');
+	const chatScreen = document.querySelector('#chat-screen');
+	const joinError = document.querySelector('#join-error');
+	const usernameInput = document.querySelector('#username');
+
+	usernameInput.value = 'Ana';
+	joinForm.dispatch('submit');
+	const initialSocket = FakeWebSocket.instances[0];
+	initialSocket.open();
+	initialSocket.receive({ type: 'welcome', username: 'Ana' });
+	initialSocket.disconnect();
+
+	function runNextTimer() {
+		const [timerId, callback] = timers.entries().next().value;
+		assert.equal(typeof callback, 'function');
+		timers.delete(timerId);
+		callback();
+	}
+
+	runNextTimer();
+	for (let failure = 0; failure < 6; failure += 1) {
+		FakeWebSocket.instances.at(-1).failBeforeOpen();
+		if (failure < 5) {
+			assert.equal(timers.size, 1);
+			runNextTimer();
+		}
+	}
+
+	assert.equal(FakeWebSocket.instances.length, 7);
+	assert.equal(chatScreen.classList.values.has('is-hidden'), true);
+	assert.equal(joinScreen.classList.values.has('is-hidden'), false);
+	assert.match(joinError.textContent, /Tente entrar novamente/);
+	assert.ok(FakeWebSocket.instances.at(-1).closeCalls > 0);
+	assert.equal(timers.size, 0);
 });

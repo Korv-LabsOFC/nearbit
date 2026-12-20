@@ -49,14 +49,18 @@ joinForm.addEventListener('submit', (event) => {
 		},
 			onStatus: (state) => {
 				if (socket !== attemptSocket) return;
-				const displayState = state === 'open' && hasJoinedBefore && !joined ? 'joining' : state;
-				setConnectionStatus(connection, connectionLabel, displayState);
-				if (state === 'open') attemptSocket.send({ type: 'join', username });
-			if (state === 'closed') {
-				joined = false;
-				if (!hasJoinedBefore) joinPending = false;
+					const displayState = state === 'open' && hasJoinedBefore && !joined ? 'joining' : state;
+					setConnectionStatus(connection, connectionLabel, displayState);
+					if (state === 'open') attemptSocket.send({ type: 'join', username });
+				if (state === 'closed' || state === 'connect-failed') {
+					joined = false;
+					if (!hasJoinedBefore) joinPending = false;
+				}
+				if (state === 'connect-failed' && hasJoinedBefore) {
+					if (joinRetries < 5) joinRetries += 1;
+					else returnToJoinScreen();
+				}
 			}
-		}
 	});
 	socket = attemptSocket;
 	previousSocket?.close();

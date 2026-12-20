@@ -6,15 +6,19 @@ export function createSocket({ onEvent, onStatus }) {
 	let reconnectTimer;
 
 	function connect() {
+		let didOpen = false;
 		const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
 		socket = new WebSocket(`${protocol}//${window.location.host}`);
 		onStatus('connecting');
-		socket.addEventListener('open', () => onStatus('open'));
+		socket.addEventListener('open', () => {
+			didOpen = true;
+			onStatus('open');
+		});
 		socket.addEventListener('message', (event) => {
 			try { onEvent(JSON.parse(event.data)); } catch { onStatus('error'); }
 		});
 		socket.addEventListener('close', () => {
-			onStatus('closed');
+			onStatus(didOpen ? 'closed' : 'connect-failed');
 			if (shouldReconnect) reconnectTimer = window.setTimeout(connect, RECONNECT_DELAY);
 		});
 		socket.addEventListener('error', () => onStatus('error'));
