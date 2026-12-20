@@ -27,6 +27,7 @@ let joined = false;
 let hasJoinedBefore = false;
 let joinRetries = 0;
 let joinPending = false;
+let joinRetryTimer;
 
 joinForm.addEventListener('submit', (event) => {
 	event.preventDefault();
@@ -46,10 +47,11 @@ joinForm.addEventListener('submit', (event) => {
 		onEvent: (message) => {
 			if (socket === attemptSocket) handleEvent(message);
 		},
-		onStatus: (state) => {
-			if (socket !== attemptSocket) return;
-			setConnectionStatus(connection, connectionLabel, state);
-			if (state === 'open') attemptSocket.send({ type: 'join', username });
+			onStatus: (state) => {
+				if (socket !== attemptSocket) return;
+				const displayState = state === 'open' && hasJoinedBefore && !joined ? 'joining' : state;
+				setConnectionStatus(connection, connectionLabel, displayState);
+				if (state === 'open') attemptSocket.send({ type: 'join', username });
 			if (state === 'closed') {
 				joined = false;
 				if (!hasJoinedBefore) joinPending = false;
@@ -86,11 +88,15 @@ document.querySelector('#leave-button').addEventListener('click', () => {
 
 function handleEvent(event) {
 	if (event.type === 'welcome') {
-		joined = true;
-		hasJoinedBefore = true;
-		joinPending = false;
-		joinRetries = 0;
-		messages.dispatchEvent(new CustomEvent('nearbit:session-start'));
+			joined = true;
+			hasJoinedBefore = true;
+			joinPending = false;
+			joinRetries = 0;
+			window.clearTimeout(joinRetryTimer);
+			joinRetryTimer = undefined;
+			messages.replaceChildren();
+			setConnectionStatus(connection, connectionLabel, 'open');
+			messages.dispatchEvent(new CustomEvent('nearbit:session-start'));
 		joinScreen.classList.add('is-hidden');
 		chatScreen.classList.remove('is-hidden');
 		messageInput.focus();
@@ -130,14 +136,41 @@ function handleEvent(event) {
 			joinError.textContent = event.message;
 			joinPending = false;
 			socket?.close();
-		} else if (!joined && joinRetries < 5) {
-			// Reconnect raced the old connection: the name may still look taken.
-			joinRetries += 1;
-			window.setTimeout(() => socket?.send({ type: 'join', username }), 1000);
-		} else {
-			addMessage(messages, { type: 'system', content: event.message });
+			} else if (!joined && joinRetries < 5) {
+				// Reconnect raced the old connection: the name may still look taken.
+				joinRetries += 1;
+				window.clearTimeout(joinRetryTimer);
+				joinRetryTimer = window.setTimeout(() => {
+					joinRetryTimer = undefined;
+					if (!joined) socket?.send({ type: 'join', username });
+				}, 1000);
+			} else if (!joined) {
+				returnToJoinScreen();
+			} else {
+				addMessage(messages, { type: 'system', content: event.message });
+			}
 		}
-	}
+}
+
+function returnToJoinScreen() {
+	const failedSocket = socket;
+	socket = undefined;
+	joined = false;
+	hasJoinedBefore = false;
+	joinPending = false;
+	joinRetries = 0;
+	window.clearTimeout(joinRetryTimer);
+	joinRetryTimer = undefined;
+	window.clearTimeout(typingTimer);
+	for (const timer of typingExpiryTimers.values()) window.clearTimeout(timer);
+	typingExpiryTimers.clear();
+	typingUsers.clear();
+	setTyping(typingIndicator, typingUsers);
+	joinError.textContent = 'Não foi possível voltar à sala automaticamente. Tente entrar novamente ou escolha outro nome se ele estiver ocupado.';
+	chatScreen.classList.add('is-hidden');
+	joinScreen.classList.remove('is-hidden');
+	failedSocket?.close();
+	usernameInput.focus();
 }
 
 usernameInput.focus();
