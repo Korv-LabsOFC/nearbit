@@ -3,15 +3,19 @@ const assert = require('node:assert/strict');
 const WebSocket = require('ws');
 const { createServer } = require('../src/server/index');
 
-async function startTestServer(t, options = {}) {
+async function startTestServer(t, options = {}, {
+  listenHost = '127.0.0.1',
+  connectHost = listenHost
+} = {}) {
   const { server, websocketServer } = createServer(options);
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await new Promise((resolve) => server.listen(0, listenHost, resolve));
   t.after(async () => {
     for (const client of websocketServer.clients) client.terminate();
     websocketServer.close();
     await new Promise((resolve) => server.close(resolve));
   });
-  return `ws://127.0.0.1:${server.address().port}`;
+  const formattedHost = connectHost.includes(':') ? `[${connectHost}]` : connectHost;
+  return `ws://${formattedHost}:${server.address().port}`;
 }
 
 function connect(url, options = {}) {
@@ -108,6 +112,87 @@ test('accepts HTTPS origins forwarded by an explicitly trusted TLS proxy', async
 
   socket.send(JSON.stringify({ type: 'join', username: 'Ana' }));
   assert.equal((await waitFor(socket, 'welcome')).username, 'Ana');
+});
+
+test('accepts an IPv4-mapped IPv6 peer when its IPv4 address is trusted', async (t) => {
+  const url = await startTestServer(t, {
+    trustedProxyAddresses: new Set(['127.0.0.1'])
+  }, {
+    listenHost: '::',
+    connectHost: '127.0.0.1'
+  });
+  const socket = await connect(url, {
+    headers: {
+      Origin: url.replace(/^ws:/, 'https:'),
+      'X-Forwarded-Proto': 'https'
+    }
+  });
+  t.after(() => socket.terminate());
+
+  socket.send(JSON.stringify({ type: 'join', username: 'Ana' }));
+  assert.equal((await waitFor(socket, 'welcome')).username, 'Ana');
+});
+
+test('matches an IPv4 peer with its equivalent IPv4-mapped IPv6 allowlist entry', async (t) => {
+  const url = await startTestServer(t, {
+    trustedProxyAddresses: new Set(['::ffff:127.0.0.1'])
+  });
+  const socket = await connect(url, {
+    headers: {
+      Origin: url.replace(/^ws:/, 'https:'),
+      'X-Forwarded-Proto': 'https'
+    }
+  });
+  t.after(() => socket.terminate());
+
+  socket.send(JSON.stringify({ type: 'join', username: 'Ana' }));
+  assert.equal((await waitFor(socket, 'welcome')).username, 'Ana');
+});
+
+test('matches equivalent expanded and compressed IPv6 proxy addresses', async (t) => {
+  const url = await startTestServer(t, {
+    trustedProxyAddresses: new Set(['0:0:0:0:0:0:0:1'])
+  }, {
+    listenHost: '::1',
+    connectHost: '::1'
+  });
+  const socket = await connect(url, {
+    headers: {
+      Origin: url.replace(/^ws:/, 'https:'),
+      'X-Forwarded-Proto': 'https'
+    }
+  });
+  t.after(() => socket.terminate());
+
+  socket.send(JSON.stringify({ type: 'join', username: 'Ana' }));
+  assert.equal((await waitFor(socket, 'welcome')).username, 'Ana');
+});
+
+test('does not trust a true IPv6 peer from an IPv4 proxy allowlist', async (t) => {
+  const url = await startTestServer(t, {
+    trustedProxyAddresses: new Set(['127.0.0.1'])
+  }, {
+    listenHost: '::',
+    connectHost: '::1'
+  });
+  const statusCode = await rejectedHandshakeStatus(url, {
+    Origin: url.replace(/^ws:/, 'https:'),
+    'X-Forwarded-Proto': 'https'
+  });
+
+  assert.equal(statusCode, 403);
+});
+
+test('does not treat proxy CIDR notation as a trusted IP address', async (t) => {
+  const url = await startTestServer(t, {
+    trustedProxyAddresses: new Set(['127.0.0.0/8'])
+  });
+  const statusCode = await rejectedHandshakeStatus(url, {
+    Origin: url.replace(/^ws:/, 'https:'),
+    'X-Forwarded-Proto': 'https'
+  });
+
+  assert.equal(statusCode, 403);
 });
 
 test('join flow: welcome, duplicate name rejected, broadcast only to joined', async (t) => {
