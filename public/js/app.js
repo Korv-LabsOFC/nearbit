@@ -1,3 +1,4 @@
+import './graphemes.js';
 import { createSocket } from './socket.js';
 import { addMessage } from './messages.js';
 import { renderUsers } from './users.js';
@@ -13,6 +14,7 @@ const usernameInput = document.querySelector('#username');
 const joinError = document.querySelector('#join-error');
 const messageForm = document.querySelector('#message-form');
 const messageInput = document.querySelector('#message-input');
+const { countGraphemes, truncateGraphemes } = globalThis.NearbitText;
 const messages = document.querySelector('#messages');
 const userList = document.querySelector('#user-list');
 const connection = document.querySelector('#connection-status');
@@ -31,6 +33,20 @@ let joinRetries = 0;
 let joinPending = false;
 let joinRetryTimer;
 let joinAckTimer;
+
+function enforceGraphemeLimit(input) {
+	const maximum = Number(input.dataset.maxGraphemes);
+	if (countGraphemes(input.value) <= maximum) return;
+	const selectionStart = input.selectionStart ?? input.value.length;
+	const selectionEnd = input.selectionEnd ?? selectionStart;
+	input.value = truncateGraphemes(input.value, maximum);
+	input.setSelectionRange(
+		Math.min(selectionStart, input.value.length),
+		Math.min(selectionEnd, input.value.length)
+	);
+}
+
+usernameInput.addEventListener('input', () => enforceGraphemeLimit(usernameInput));
 
 function clearJoinAckTimer() {
 	window.clearTimeout(joinAckTimer);
@@ -112,6 +128,7 @@ messageForm.addEventListener('submit', (event) => {
 });
 
 messageInput.addEventListener('input', () => {
+	enforceGraphemeLimit(messageInput);
 	socket?.send({ type: 'typing', active: true });
 	window.clearTimeout(typingTimer);
 	typingTimer = window.setTimeout(() => socket?.send({ type: 'typing', active: false }), 900);

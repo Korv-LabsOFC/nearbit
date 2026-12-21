@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { countGraphemes, truncateGraphemes } = require('../public/js/graphemes');
 const { parseClientMessage } = require('../src/server/protocol');
 
 test('accepts a valid join event', () => {
@@ -10,12 +11,38 @@ test('accepts a valid join event', () => {
 
 test('rejects malformed JSON and oversized messages', () => {
   assert.equal(parseClientMessage('{bad').error, 'A mensagem precisa ser um JSON válido.');
-  const maxLengthContent = 'x'.repeat(500);
-  assert.deepEqual(parseClientMessage(JSON.stringify({ type: 'message', content: maxLengthContent })), {
-    value: { type: 'message', content: maxLengthContent }
+  const maximumContent = 'x'.repeat(500);
+  assert.deepEqual(parseClientMessage(JSON.stringify({ type: 'message', content: maximumContent })), {
+    value: { type: 'message', content: maximumContent }
   });
   const content = 'x'.repeat(501);
   assert.match(parseClientMessage(JSON.stringify({ type: 'message', content })).error, /500/);
+});
+
+test('counts visible grapheme clusters rather than UTF-16 code units', () => {
+  const family = '👨‍👩‍👧‍👦';
+  assert.equal(countGraphemes(family), 1);
+  assert.equal(countGraphemes('e\u0301'), 1);
+  assert.equal(truncateGraphemes(`${family}a`, 1), family);
+});
+
+test('allows usernames up to 24 visible characters, including emoji', () => {
+  const username = '😀'.repeat(24);
+  assert.equal(username.length, 48);
+  assert.deepEqual(parseClientMessage(JSON.stringify({ type: 'join', username })), {
+    value: { type: 'join', username }
+  });
+  assert.match(parseClientMessage(JSON.stringify({ type: 'join', username: '😀'.repeat(25) })).error, /24/);
+});
+
+test('allows messages up to 500 visible family-emoji sequences', () => {
+  const content = '👨‍👩‍👧‍👦'.repeat(500);
+  assert.equal(countGraphemes(content), 500);
+  assert.equal(content.length > 500, true);
+  assert.deepEqual(parseClientMessage(JSON.stringify({ type: 'message', content })), {
+    value: { type: 'message', content }
+  });
+  assert.match(parseClientMessage(JSON.stringify({ type: 'message', content: `${content}👨‍👩‍👧‍👦` })).error, /500/);
 });
 
 test('rejects unknown event types', () => {
