@@ -87,6 +87,7 @@ nearbit/
 │   ├── js/
 │   │   ├── alerts.js
 │   │   ├── app.js
+│   │   ├── graphemes.js
 │   │   ├── messages.js
 │   │   ├── preferences.mjs
 │   │   ├── socket.js
@@ -106,6 +107,7 @@ nearbit/
 │       └── constants.js
 ├── test/
 │   ├── alerts.test.js
+│   ├── constants.test.js
 │   ├── join-retry.test.js
 │   ├── protocol.test.js
 │   ├── server.test.js
@@ -143,7 +145,7 @@ pong
 error
 ```
 
-The protocol will be documented in:
+The protocol is documented in:
 
 ```text
 docs/PROTOCOL.md
