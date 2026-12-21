@@ -345,7 +345,146 @@ test('returns to the join form after five automatic WebSocket handshake retries 
 	assert.equal(FakeWebSocket.instances.length, 7);
 	assert.equal(chatScreen.classList.values.has('is-hidden'), true);
 	assert.equal(joinScreen.classList.values.has('is-hidden'), false);
-	assert.match(joinError.textContent, /Tente entrar novamente/);
-	assert.ok(FakeWebSocket.instances.at(-1).closeCalls > 0);
+		assert.match(joinError.textContent, /Tente entrar novamente/);
+		assert.ok(FakeWebSocket.instances.at(-1).closeCalls > 0);
+		assert.equal(timers.size, 0);
+	});
+
+test('times out silent join acknowledgements and cleans up stale events and timers', async (t) => {
+	const elements = new Map();
+	const document = {
+		querySelector(selector) {
+			if (!elements.has(selector)) elements.set(selector, new FakeElement());
+			return elements.get(selector);
+		},
+		createElement() { return new FakeElement(); }
+	};
+	let nextTimer = 1;
+	const timers = new Map();
+	const pageLifecycle = new Map();
+	const window = {
+		location: { protocol: 'http:', host: 'nearbit.test' },
+		setTimeout(callback, delay) {
+			const id = nextTimer++;
+			timers.set(id, { callback, delay });
+			return id;
+		},
+		clearTimeout(id) { timers.delete(id); },
+		addEventListener(type, listener) {
+			const listeners = pageLifecycle.get(type) || [];
+			listeners.push(listener);
+			pageLifecycle.set(type, listeners);
+		},
+		reload() {}
+	};
+	const previousGlobals = {
+		document: globalThis.document,
+		window: globalThis.window,
+		WebSocket: globalThis.WebSocket,
+		CustomEvent: globalThis.CustomEvent
+	};
+	globalThis.document = document;
+	globalThis.window = window;
+	globalThis.WebSocket = FakeWebSocket;
+	globalThis.CustomEvent = FakeCustomEvent;
+	FakeWebSocket.instances = [];
+	t.after(() => {
+		for (const [key, value] of Object.entries(previousGlobals)) {
+			if (value === undefined) delete globalThis[key];
+			else globalThis[key] = value;
+		}
+	});
+
+	await import('../public/js/app.js?join-ack-timeout');
+	const joinForm = document.querySelector('#join-form');
+	const usernameInput = document.querySelector('#username');
+	const joinError = document.querySelector('#join-error');
+	const joinScreen = document.querySelector('#join-screen');
+	const chatScreen = document.querySelector('#chat-screen');
+	const messages = document.querySelector('#messages');
+	joinScreen.classList.remove('is-hidden');
+	chatScreen.classList.add('is-hidden');
+
+	function runTimer(delay) {
+		const next = [...timers].find(([, timer]) => timer.delay === delay);
+		assert.ok(next, `expected a pending ${delay}ms timer`);
+		timers.delete(next[0]);
+		next[1].callback();
+	}
+
+	usernameInput.value = 'Ana';
+	joinForm.dispatch('submit');
+	const initialSocket = FakeWebSocket.instances[0];
+	initialSocket.open();
+	assert.deepEqual(initialSocket.sent.map(JSON.parse), [{ type: 'join', username: 'Ana' }]);
+	assert.deepEqual([...timers.values()].map((timer) => timer.delay), [10_000]);
+
+	// A close cancels the acknowledgement deadline but preserves normal reconnect.
+	initialSocket.disconnect();
+	assert.deepEqual([...timers.values()].map((timer) => timer.delay), [1800]);
+	runTimer(1800);
+	const silentSocket = FakeWebSocket.instances[1];
+	silentSocket.open();
+	assert.deepEqual([...timers.values()].map((timer) => timer.delay), [10_000]);
+	runTimer(10_000);
+	assert.ok(silentSocket.closeCalls > 0);
+	assert.match(joinError.textContent, /não confirmou sua entrada/);
+	assert.equal(joinScreen.classList.values.has('is-hidden'), false);
+	assert.equal(chatScreen.classList.values.has('is-hidden'), true);
 	assert.equal(timers.size, 0);
+
+	// A welcome arriving after timeout is stale and must not navigate to chat.
+	silentSocket.receive({ type: 'welcome', username: 'Ana' });
+	assert.equal(joinScreen.classList.values.has('is-hidden'), false);
+	assert.equal(chatScreen.classList.values.has('is-hidden'), true);
+	assert.equal(messages.dispatchedEvents.length, 0);
+
+	// A server error cancels the deadline and keeps the form available.
+	joinForm.dispatch('submit');
+	const rejectedSocket = FakeWebSocket.instances[2];
+	rejectedSocket.open();
+	assert.deepEqual([...timers.values()].map((timer) => timer.delay), [10_000]);
+	rejectedSocket.receive({ type: 'error', message: 'Esse nome já está em uso. Escolha outro.' });
+	assert.equal(timers.size, 0);
+
+	usernameInput.value = 'Bia';
+	joinForm.dispatch('submit');
+	const acceptedSocket = FakeWebSocket.instances[3];
+	acceptedSocket.open();
+	assert.deepEqual([...timers.values()].map((timer) => timer.delay), [10_000]);
+	acceptedSocket.receive({ type: 'welcome', username: 'Bia' });
+	assert.equal(timers.size, 0);
+	assert.equal(chatScreen.classList.values.has('is-hidden'), false);
+	assert.equal(messages.dispatchedEvents.filter((event) => event.type === 'nearbit:session-start').length, 1);
+	acceptedSocket.receive({ type: 'welcome', username: 'Bia' });
+	assert.equal(messages.dispatchedEvents.filter((event) => event.type === 'nearbit:session-start').length, 1);
+
+	// A silent rejoin also times out; its late welcome cannot reopen chat.
+	acceptedSocket.disconnect();
+	runTimer(1800);
+	const rejoinSocket = FakeWebSocket.instances[4];
+	rejoinSocket.open();
+	assert.deepEqual(rejoinSocket.sent.map(JSON.parse), [{ type: 'join', username: 'Bia' }]);
+	assert.deepEqual([...timers.values()].map((timer) => timer.delay), [10_000]);
+	rejoinSocket.receive({ type: 'error', message: 'Tente novamente.' });
+	assert.deepEqual([...timers.values()].map((timer) => timer.delay), [1000]);
+	runTimer(1000);
+	assert.equal(rejoinSocket.sent.length, 2);
+	assert.deepEqual([...timers.values()].map((timer) => timer.delay), [10_000]);
+	runTimer(10_000);
+	assert.ok(rejoinSocket.closeCalls > 0);
+	assert.equal(chatScreen.classList.values.has('is-hidden'), true);
+	assert.equal(joinScreen.classList.values.has('is-hidden'), false);
+	assert.match(joinError.textContent, /Não foi possível voltar à sala automaticamente/);
+	assert.equal(timers.size, 0);
+	rejoinSocket.receive({ type: 'welcome', username: 'Bia' });
+	assert.equal(chatScreen.classList.values.has('is-hidden'), true);
+	assert.equal(messages.dispatchedEvents.filter((event) => event.type === 'nearbit:session-start').length, 1);
+
+	joinForm.dispatch('submit');
+	const pagehideSocket = FakeWebSocket.instances[5];
+	pagehideSocket.open();
+	assert.deepEqual([...timers.values()].map((timer) => timer.delay), [10_000]);
+	for (const listener of pageLifecycle.get('pagehide') || []) listener();
+	assert.equal(timers.size, 0, 'page teardown cancels the acknowledgement deadline');
 });
