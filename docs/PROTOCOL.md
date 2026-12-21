@@ -28,7 +28,7 @@ Ping:
 { "type": "ping" }
 ```
 
-O nome é obrigatório, recebe `trim`, tem limite de 24 caracteres e não pode repetir outro nome ativo, sem diferenciar maiúsculas de minúsculas. O conteúdo tem limite de 500 caracteres. JSON inválido, eventos desconhecidos e payloads inválidos geram `error`.
+O nome é obrigatório, recebe `trim`, tem limite de 24 caracteres percebidos (clusters de grafemas) e não pode repetir outro nome ativo, sem diferenciar maiúsculas de minúsculas. O conteúdo tem limite de 500 caracteres percebidos. JSON inválido, eventos desconhecidos e payloads inválidos geram `error`.
 
 Por conexão, o servidor limita a 60 mensagens válidas `message` e, separadamente, a 60 outros eventos de entrada por janela de 10 segundos. Eventos de digitação não consomem a cota de mensagens.
 

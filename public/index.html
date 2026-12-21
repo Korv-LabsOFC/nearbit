@@ -23,7 +23,7 @@
 				<form class="join-form" id="join-form">
 					<label for="username">Como você quer aparecer?</label>
 					<div class="input-row">
-						<input id="username" name="username" type="text" maxlength="24" autocomplete="nickname" placeholder="Seu nome" required>
+						<input id="username" name="username" type="text" data-max-graphemes="24" autocomplete="nickname" placeholder="Seu nome" required>
 						<button type="submit">Entrar <span aria-hidden="true">↗</span></button>
 					</div>
 					<p class="form-error" id="join-error" role="alert"></p>
@@ -55,7 +55,7 @@
 						<p class="typing" id="typing-indicator" aria-live="polite"></p>
 						<form class="message-form" id="message-form">
 							<label class="sr-only" for="message-input">Escreva uma mensagem</label>
-							<input id="message-input" type="text" maxlength="500" placeholder="Escreva uma mensagem..." autocomplete="off">
+							<input id="message-input" type="text" data-max-graphemes="500" placeholder="Escreva uma mensagem..." autocomplete="off">
 							<button type="submit" title="Enviar mensagem" aria-label="Enviar mensagem">↑</button>
 						</form>
 					</section>

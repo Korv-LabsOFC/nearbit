@@ -193,6 +193,42 @@ test('serves the browser time helper as JavaScript', async (t) => {
   assert.match(response.headers.get('content-type') || '', /javascript/);
 });
 
+test('serves the grapheme helper and disables UTF-16 maxlength on text fields', async (t) => {
+  const url = await startTestServer(t);
+  const baseUrl = url.replace('ws://', 'http://');
+  const [helperResponse, pageResponse] = await Promise.all([
+    fetch(`${baseUrl}/js/graphemes.js`),
+    fetch(baseUrl)
+  ]);
+  const helper = await helperResponse.text();
+  const page = await pageResponse.text();
+
+  assert.equal(helperResponse.status, 200);
+  assert.match(helperResponse.headers.get('content-type') || '', /javascript/);
+  assert.match(helper, /Intl\.Segmenter/);
+  assert.equal(pageResponse.status, 200);
+  assert.match(page, /data-max-graphemes="24"/);
+  assert.match(page, /data-max-graphemes="500"/);
+  assert.doesNotMatch(page, /maxlength=/i);
+});
+
+test('enforces the message limit by grapheme clusters over WebSocket', async (t) => {
+  const url = await startTestServer(t);
+  const socket = await connect(url);
+  t.after(() => socket.terminate());
+
+  socket.send(JSON.stringify({ type: 'join', username: 'Ana' }));
+  await waitFor(socket, 'welcome');
+
+  const family = '👨‍👩‍👧‍👦';
+  const maximumContent = family.repeat(500);
+  socket.send(JSON.stringify({ type: 'message', content: maximumContent }));
+  assert.equal((await waitFor(socket, 'message')).content, maximumContent);
+
+  socket.send(JSON.stringify({ type: 'message', content: `${maximumContent}${family}` }));
+  assert.match((await waitFor(socket, 'error')).message, /500/);
+});
+
 test('new clients receive only the latest 50 messages from the current session', async (t) => {
   const url = await startTestServer(t);
   const sender = await connect(url);

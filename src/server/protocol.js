@@ -1,4 +1,5 @@
 const { LIMITS, MESSAGE_TYPES } = require('../shared/constants');
+const { countGraphemes } = require('../../public/js/graphemes');
 
 function parseClientMessage(raw) {
 	let payload;
@@ -39,7 +40,7 @@ function validateText(value, maxLength, field, label) {
 		return { error: 'O nome de usuário contém caracteres não permitidos.' };
 	}
 	if (!text) return { error: `O ${label} não pode ficar vazio.` };
-	if (text.length > maxLength) return { error: `O ${label} pode ter no máximo ${maxLength} caracteres.` };
+	if (countGraphemes(text) > maxLength) return { error: `O ${label} pode ter no máximo ${maxLength} caracteres.` };
 
 	return { value: { type: field === 'content' ? MESSAGE_TYPES.MESSAGE : MESSAGE_TYPES.JOIN, [field]: text } };
 }
