@@ -136,6 +136,42 @@ test('join flow: welcome, duplicate name rejected, broadcast only to joined', as
   assert.equal(lurker.events.filter((e) => e.type === 'user_list').length, 0);
 });
 
+test('typing bursts do not consume the message rate limit', async (t) => {
+  const url = await startTestServer(t);
+  const socket = await connect(url);
+  t.after(() => socket.terminate());
+
+  socket.send(JSON.stringify({ type: 'join', username: 'Ana' }));
+  await waitFor(socket, 'welcome');
+  for (let index = 0; index < 60; index += 1) {
+    socket.send(JSON.stringify({ type: 'typing', active: true }));
+  }
+  socket.send(JSON.stringify({ type: 'message', content: 'still within the message quota' }));
+
+  const rateLimitError = await waitFor(socket, 'error');
+  assert.match(rateLimitError.message, /Muitos eventos/);
+  const message = await waitFor(socket, 'message');
+  assert.equal(message.content, 'still within the message quota');
+});
+
+test('the message rate limit still allows 60 messages and rejects the next', async (t) => {
+  const url = await startTestServer(t);
+  const socket = await connect(url);
+  t.after(() => socket.terminate());
+
+  socket.send(JSON.stringify({ type: 'join', username: 'Ana' }));
+  await waitFor(socket, 'welcome');
+  for (let index = 0; index < 61; index += 1) {
+    socket.send(JSON.stringify({ type: 'message', content: `message-${index}` }));
+  }
+
+  const messages = await waitForCount(socket, 'message', 60);
+  assert.equal(messages.length, 60);
+  const rateLimitError = await waitFor(socket, 'error');
+  assert.match(rateLimitError.message, /Muitos eventos/);
+  assert.equal(socket.events.filter((event) => event.type === 'message').length, 60);
+});
+
 test('health endpoint responds with security headers', async (t) => {
   const url = await startTestServer(t);
   const response = await fetch(url.replace('ws://', 'http://') + '/health');
