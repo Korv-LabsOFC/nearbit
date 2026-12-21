@@ -5,9 +5,28 @@ const { parseClientMessage, serialize } = require('./protocol');
 
 const HEARTBEAT_MS = 30_000;
 
+function isAllowedOrigin(origin, host) {
+	if (origin === undefined) return true;
+
+	try {
+		const parsedOrigin = new URL(origin);
+		return ['http:', 'https:'].includes(parsedOrigin.protocol)
+			&& parsedOrigin.host.toLowerCase() === host?.toLowerCase();
+	} catch {
+		return false;
+	}
+}
+
 function attachWebSocketServer(server) {
 	const registry = createClientRegistry();
-	const websocketServer = new WebSocketServer({ server, maxPayload: LIMITS.payloadBytes });
+	const websocketServer = new WebSocketServer({
+		server,
+		maxPayload: LIMITS.payloadBytes,
+		verifyClient: ({ origin, req }, done) => {
+			const allowed = isAllowedOrigin(origin, req.headers.host);
+			done(allowed, 403, 'WebSocket origin is not allowed.');
+		}
+	});
 	const messageHistory = [];
 
 	websocketServer.on('connection', (socket) => {

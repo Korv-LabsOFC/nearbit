@@ -14,9 +14,9 @@ async function startTestServer(t) {
   return `ws://127.0.0.1:${server.address().port}`;
 }
 
-function connect(url) {
+function connect(url, options = {}) {
   return new Promise((resolve, reject) => {
-    const socket = new WebSocket(url);
+    const socket = new WebSocket(url, options);
     socket.events = [];
     socket.on('message', (raw) => socket.events.push(JSON.parse(raw.toString())));
     socket.once('open', () => resolve(socket));
@@ -43,6 +43,35 @@ async function waitForCount(socket, type, count, timeoutMs = 5000) {
   }
   throw new Error(`Timed out waiting for ${count} ${type} events; got ${JSON.stringify(socket.events)}`);
 }
+
+test('same-host browser origins can connect', async (t) => {
+  const url = await startTestServer(t);
+  const socket = await connect(url, { headers: { Origin: url.replace(/^ws:/, 'http:') } });
+  t.after(() => socket.terminate());
+
+  socket.send(JSON.stringify({ type: 'join', username: 'Ana' }));
+  assert.equal((await waitFor(socket, 'welcome')).username, 'Ana');
+});
+
+test('rejects WebSocket handshakes from a different host', async (t) => {
+  const url = await startTestServer(t);
+  const statusCode = await new Promise((resolve, reject) => {
+    const socket = new WebSocket(url, { headers: { Origin: 'http://attacker.example' } });
+    socket.once('unexpected-response', (_request, response) => {
+      const status = response.statusCode;
+      response.resume();
+      socket.terminate();
+      resolve(status);
+    });
+    socket.once('open', () => {
+      socket.terminate();
+      reject(new Error('Expected the server to reject a cross-host origin.'));
+    });
+    socket.once('error', reject);
+  });
+
+  assert.equal(statusCode, 403);
+});
 
 test('join flow: welcome, duplicate name rejected, broadcast only to joined', async (t) => {
   const url = await startTestServer(t);
