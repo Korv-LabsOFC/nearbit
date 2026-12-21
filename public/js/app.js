@@ -4,6 +4,8 @@ import { renderUsers } from './users.js';
 import { setConnectionStatus, setTyping, setUserCount } from './ui.js';
 import { updateTypingUsers } from './typing.mjs';
 
+const JOIN_ACK_TIMEOUT_MS = 10_000;
+
 const joinScreen = document.querySelector('#join-screen');
 const chatScreen = document.querySelector('#chat-screen');
 const joinForm = document.querySelector('#join-form');
@@ -28,6 +30,34 @@ let hasJoinedBefore = false;
 let joinRetries = 0;
 let joinPending = false;
 let joinRetryTimer;
+let joinAckTimer;
+
+function clearJoinAckTimer() {
+	window.clearTimeout(joinAckTimer);
+	joinAckTimer = undefined;
+}
+
+function startJoinAckTimer(attemptSocket) {
+	clearJoinAckTimer();
+	joinAckTimer = window.setTimeout(() => {
+		joinAckTimer = undefined;
+		if (socket !== attemptSocket || joined) return;
+		if (hasJoinedBefore) {
+			returnToJoinScreen();
+			return;
+		}
+		socket = undefined;
+		joinPending = false;
+		joinError.textContent = 'O servidor não confirmou sua entrada em tempo hábil. Tente novamente.';
+		attemptSocket.close();
+	}, JOIN_ACK_TIMEOUT_MS);
+}
+
+function sendJoin(attemptSocket) {
+	if (attemptSocket.send({ type: 'join', username })) startJoinAckTimer(attemptSocket);
+}
+
+window.addEventListener?.('pagehide', clearJoinAckTimer);
 
 joinForm.addEventListener('submit', (event) => {
 	event.preventDefault();
@@ -38,6 +68,7 @@ joinForm.addEventListener('submit', (event) => {
 		return;
 	}
 	joinPending = true;
+	clearJoinAckTimer();
 	joinError.textContent = '';
 	// Stay on the join screen until the server confirms with `welcome`;
 	// a taken name must not strand the user in a chat they never joined.
@@ -47,20 +78,21 @@ joinForm.addEventListener('submit', (event) => {
 		onEvent: (message) => {
 			if (socket === attemptSocket) handleEvent(message);
 		},
-			onStatus: (state) => {
-				if (socket !== attemptSocket) return;
-					const displayState = state === 'open' && hasJoinedBefore && !joined ? 'joining' : state;
-					setConnectionStatus(connection, connectionLabel, displayState);
-					if (state === 'open') attemptSocket.send({ type: 'join', username });
-				if (state === 'closed' || state === 'connect-failed') {
-					joined = false;
-					if (!hasJoinedBefore) joinPending = false;
-				}
-				if (state === 'connect-failed' && hasJoinedBefore) {
-					if (joinRetries < 5) joinRetries += 1;
-					else returnToJoinScreen();
-				}
+		onStatus: (state) => {
+			if (socket !== attemptSocket) return;
+			const displayState = state === 'open' && hasJoinedBefore && !joined ? 'joining' : state;
+			setConnectionStatus(connection, connectionLabel, displayState);
+			if (state === 'open') sendJoin(attemptSocket);
+			if (state === 'closed' || state === 'connect-failed') {
+				clearJoinAckTimer();
+				joined = false;
+				if (!hasJoinedBefore) joinPending = false;
 			}
+			if (state === 'connect-failed' && hasJoinedBefore) {
+				if (joinRetries < 5) joinRetries += 1;
+				else returnToJoinScreen();
+			}
+		}
 	});
 	socket = attemptSocket;
 	previousSocket?.close();
@@ -92,15 +124,17 @@ document.querySelector('#leave-button').addEventListener('click', () => {
 
 function handleEvent(event) {
 	if (event.type === 'welcome') {
-			joined = true;
-			hasJoinedBefore = true;
-			joinPending = false;
-			joinRetries = 0;
-			window.clearTimeout(joinRetryTimer);
-			joinRetryTimer = undefined;
-			messages.replaceChildren();
-			setConnectionStatus(connection, connectionLabel, 'open');
-			messages.dispatchEvent(new CustomEvent('nearbit:session-start'));
+		if (joined) return;
+		clearJoinAckTimer();
+		joined = true;
+		hasJoinedBefore = true;
+		joinPending = false;
+		joinRetries = 0;
+		window.clearTimeout(joinRetryTimer);
+		joinRetryTimer = undefined;
+		messages.replaceChildren();
+		setConnectionStatus(connection, connectionLabel, 'open');
+		messages.dispatchEvent(new CustomEvent('nearbit:session-start'));
 		joinScreen.classList.add('is-hidden');
 		chatScreen.classList.remove('is-hidden');
 		messageInput.focus();
@@ -108,57 +142,59 @@ function handleEvent(event) {
 	}
 	if (event.type === 'message' || event.type === 'system') addMessage(messages, event);
 	if (event.type === 'user_list') {
-			renderUsers(userList, event.users, username);
-			setUserCount([onlineCount], event.users.length);
-			panelCount.textContent = event.users.length;
-			for (const sender of typingUsers) {
-				if (!event.users.includes(sender)) {
-					typingUsers.delete(sender);
-					window.clearTimeout(typingExpiryTimers.get(sender));
-					typingExpiryTimers.delete(sender);
-				}
+		renderUsers(userList, event.users, username);
+		setUserCount([onlineCount], event.users.length);
+		panelCount.textContent = event.users.length;
+		for (const sender of typingUsers) {
+			if (!event.users.includes(sender)) {
+				typingUsers.delete(sender);
+				window.clearTimeout(typingExpiryTimers.get(sender));
+				typingExpiryTimers.delete(sender);
 			}
-			setTyping(typingIndicator, typingUsers);
 		}
-		if (event.type === 'typing' && event.sender !== username) {
-			updateTypingUsers(typingUsers, event.sender, event.active);
-			setTyping(typingIndicator, typingUsers);
-			window.clearTimeout(typingExpiryTimers.get(event.sender));
-			if (event.active) {
-				const timer = window.setTimeout(() => {
-					updateTypingUsers(typingUsers, event.sender, false);
-					typingExpiryTimers.delete(event.sender);
-					setTyping(typingIndicator, typingUsers);
-				}, 3000);
-				typingExpiryTimers.set(event.sender, timer);
-			} else {
+		setTyping(typingIndicator, typingUsers);
+	}
+	if (event.type === 'typing' && event.sender !== username) {
+		updateTypingUsers(typingUsers, event.sender, event.active);
+		setTyping(typingIndicator, typingUsers);
+		window.clearTimeout(typingExpiryTimers.get(event.sender));
+		if (event.active) {
+			const timer = window.setTimeout(() => {
+				updateTypingUsers(typingUsers, event.sender, false);
 				typingExpiryTimers.delete(event.sender);
-			}
+				setTyping(typingIndicator, typingUsers);
+			}, 3000);
+			typingExpiryTimers.set(event.sender, timer);
+		} else {
+			typingExpiryTimers.delete(event.sender);
 		}
+	}
 	if (event.type === 'error') {
+		clearJoinAckTimer();
 		if (!joined && !hasJoinedBefore) {
 			joinError.textContent = event.message;
 			joinPending = false;
 			socket?.close();
-			} else if (!joined && joinRetries < 5) {
-				// Reconnect raced the old connection: the name may still look taken.
-				joinRetries += 1;
-				window.clearTimeout(joinRetryTimer);
-				joinRetryTimer = window.setTimeout(() => {
-					joinRetryTimer = undefined;
-					if (!joined) socket?.send({ type: 'join', username });
-				}, 1000);
-			} else if (!joined) {
-				returnToJoinScreen();
-			} else {
-				addMessage(messages, { type: 'system', content: event.message });
-			}
+		} else if (!joined && joinRetries < 5) {
+			// Reconnect raced the old connection: the name may still look taken.
+			joinRetries += 1;
+			window.clearTimeout(joinRetryTimer);
+			joinRetryTimer = window.setTimeout(() => {
+				joinRetryTimer = undefined;
+				if (!joined && socket) sendJoin(socket);
+			}, 1000);
+		} else if (!joined) {
+			returnToJoinScreen();
+		} else {
+			addMessage(messages, { type: 'system', content: event.message });
 		}
+	}
 }
 
 function returnToJoinScreen() {
 	const failedSocket = socket;
 	socket = undefined;
+	clearJoinAckTimer();
 	joined = false;
 	hasJoinedBefore = false;
 	joinPending = false;
