@@ -15,6 +15,15 @@ test('rejects invisible bidirectional formatting controls in usernames', () => {
   assert.equal(result.error, 'O nome de usuário contém caracteres não permitidos.');
 });
 
+test('rejects invisible word joiners in usernames without changing valid messages', () => {
+  const result = parseClientMessage(JSON.stringify({ type: 'join', username: 'A\u2060na' }));
+
+  assert.equal(result.error, 'O nome de usuário contém caracteres não permitidos.');
+  assert.deepEqual(parseClientMessage(JSON.stringify({ type: 'message', content: 'A\u2060na' })), {
+    value: { type: 'message', content: 'A\u2060na' }
+  });
+});
+
 test('rejects malformed JSON and oversized messages', () => {
   assert.equal(parseClientMessage('{bad').error, 'A mensagem precisa ser um JSON válido.');
   const maximumContent = 'x'.repeat(500);
