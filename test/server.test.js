@@ -136,6 +136,33 @@ test('join flow: welcome, duplicate name rejected, broadcast only to joined', as
   assert.equal(lurker.events.filter((e) => e.type === 'user_list').length, 0);
 });
 
+test('joined clients receive join and leave system messages while unjoined clients do not', async (t) => {
+  const url = await startTestServer(t);
+  const ana = await connect(url);
+  const bia = await connect(url);
+  const lurker = await connect(url);
+  t.after(() => [ana, bia, lurker].forEach((socket) => socket.terminate()));
+
+  ana.send(JSON.stringify({ type: 'join', username: 'Ana' }));
+  await waitFor(ana, 'welcome');
+  assert.equal((await waitFor(ana, 'system')).content, 'Ana entrou na conversa.');
+
+  bia.send(JSON.stringify({ type: 'join', username: 'Bia' }));
+  await waitFor(bia, 'welcome');
+  const anaJoinNotices = await waitForCount(ana, 'system', 2);
+  assert.equal(anaJoinNotices[1].content, 'Bia entrou na conversa.');
+  assert.equal((await waitFor(bia, 'system')).content, 'Bia entrou na conversa.');
+
+  const biaClosed = new Promise((resolve) => bia.once('close', resolve));
+  bia.close();
+  await biaClosed;
+  const anaNoticesAfterLeave = await waitForCount(ana, 'system', 3);
+  assert.equal(anaNoticesAfterLeave[2].content, 'Bia saiu da conversa.');
+
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(lurker.events.filter((event) => event.type === 'system').length, 0);
+});
+
 test('rejects Greek usernames that differ only by final sigma casing', async (t) => {
   const url = await startTestServer(t);
   const first = await connect(url);
