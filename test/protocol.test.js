@@ -1,7 +1,16 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { runInNewContext } = require('node:vm');
 const { countGraphemes, truncateGraphemes } = require('../public/js/graphemes');
 const { parseClientMessage } = require('../src/server/protocol');
+const graphemesSource = readFileSync(require.resolve('../public/js/graphemes'), 'utf8');
+
+function createUtilitiesWithoutSegmenter() {
+  const sandbox = { Intl: { Segmenter: undefined }, module: { exports: {} } };
+  runInNewContext(graphemesSource, sandbox);
+  return sandbox.module.exports;
+}
 
 test('accepts a valid join event', () => {
   assert.deepEqual(parseClientMessage('{"type":"join","username":" Ana "}'), {
@@ -48,6 +57,27 @@ test('counts visible grapheme clusters rather than UTF-16 code units', () => {
   assert.equal(countGraphemes(family), 1);
   assert.equal(countGraphemes('e\u0301'), 1);
   assert.equal(truncateGraphemes(`${family}a`, 1), family);
+});
+
+test('fallback counts and truncates grapheme clusters without Intl.Segmenter', () => {
+  const { countGraphemes: count, truncateGraphemes: truncate } = createUtilitiesWithoutSegmenter();
+  const family = '👨‍👩‍👧‍👦';
+  const flag = '🇧🇷';
+  const accentedLetter = 'e\u0301';
+  const modifiedEmoji = '👩🏽‍💻';
+  const text = `${family}a${flag}${accentedLetter}${modifiedEmoji}`;
+
+  for (const cluster of [family, flag, accentedLetter, modifiedEmoji, '1️⃣', '각', '\r\n', 'क्ष', 'क्‍ष']) {
+    assert.equal(count(cluster), 1, `expected ${JSON.stringify(cluster)} to be one grapheme`);
+  }
+  assert.equal(count('🇧🇷🇺'), 2);
+  assert.equal(count('a🏽'), 1);
+  assert.equal(count('नमस्ते'), 3);
+  assert.equal(count('क्a'), 2);
+  assert.equal(count('क्अ'), 2);
+  assert.equal(count(text), 5);
+  assert.equal(truncate(text, 4), `${family}a${flag}${accentedLetter}`);
+  assert.equal(truncate(text, 0), '');
 });
 
 test('allows usernames up to 24 visible characters, including emoji', () => {
