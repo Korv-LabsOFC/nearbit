@@ -4,26 +4,45 @@ const { createClientRegistry } = require('./clients');
 const { parseClientMessage, serialize } = require('./protocol');
 
 const HEARTBEAT_MS = 30_000;
+const TRUSTED_PROXY_ADDRESSES = new Set((process.env.TRUSTED_PROXY_IPS || '')
+	.split(',')
+	.map((address) => address.trim().toLowerCase())
+	.filter(Boolean));
 
-function isAllowedOrigin(origin, host) {
+function getRequestProtocol(req, trustedProxyAddresses) {
+	if (req.socket.encrypted) return 'https:';
+
+	const remoteAddress = req.socket.remoteAddress?.toLowerCase();
+	if (!remoteAddress || !trustedProxyAddresses.has(remoteAddress)) return 'http:';
+
+	const forwardedProtocol = req.headers['x-forwarded-proto'];
+	if (typeof forwardedProtocol !== 'string') return null;
+	const normalizedProtocol = forwardedProtocol.trim().toLowerCase();
+	if (normalizedProtocol === 'https') return 'https:';
+	if (normalizedProtocol === 'http') return 'http:';
+	return null;
+}
+
+function isAllowedOrigin(origin, req, trustedProxyAddresses) {
 	if (origin === undefined) return true;
 
 	try {
 		const parsedOrigin = new URL(origin);
 		return ['http:', 'https:'].includes(parsedOrigin.protocol)
-			&& parsedOrigin.host.toLowerCase() === host?.toLowerCase();
+			&& parsedOrigin.protocol === getRequestProtocol(req, trustedProxyAddresses)
+			&& parsedOrigin.host.toLowerCase() === req.headers.host?.toLowerCase();
 	} catch {
 		return false;
 	}
 }
 
-function attachWebSocketServer(server) {
+function attachWebSocketServer(server, { trustedProxyAddresses = TRUSTED_PROXY_ADDRESSES } = {}) {
 	const registry = createClientRegistry();
 	const websocketServer = new WebSocketServer({
 		server,
 		maxPayload: LIMITS.payloadBytes,
 		verifyClient: ({ origin, req }, done) => {
-			const allowed = isAllowedOrigin(origin, req.headers.host);
+			const allowed = isAllowedOrigin(origin, req, trustedProxyAddresses);
 			done(allowed, 403, 'WebSocket origin is not allowed.');
 		}
 	});

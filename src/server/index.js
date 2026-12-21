@@ -5,7 +5,7 @@ const path = require('node:path');
 const { HOST, PORT } = require('../shared/constants');
 const { attachWebSocketServer } = require('./websocket');
 
-function createServer() {
+function createServer(options = {}) {
 	const app = express();
 	const publicDirectory = path.resolve(__dirname, '../../public');
 
@@ -21,7 +21,7 @@ function createServer() {
 	app.get('/health', (_request, response) => response.json({ status: 'ok', service: 'nearbit' }));
 
 	const server = http.createServer(app);
-	const websocketServer = attachWebSocketServer(server);
+	const websocketServer = attachWebSocketServer(server, options);
 
 	return { app, server, websocketServer };
 }

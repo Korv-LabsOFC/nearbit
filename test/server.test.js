@@ -3,8 +3,8 @@ const assert = require('node:assert/strict');
 const WebSocket = require('ws');
 const { createServer } = require('../src/server/index');
 
-async function startTestServer(t) {
-  const { server, websocketServer } = createServer();
+async function startTestServer(t, options = {}) {
+  const { server, websocketServer } = createServer(options);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => {
     for (const client of websocketServer.clients) client.terminate();
@@ -20,6 +20,23 @@ function connect(url, options = {}) {
     socket.events = [];
     socket.on('message', (raw) => socket.events.push(JSON.parse(raw.toString())));
     socket.once('open', () => resolve(socket));
+    socket.once('error', reject);
+  });
+}
+
+function rejectedHandshakeStatus(url, headers) {
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(url, { headers });
+    socket.once('unexpected-response', (_request, response) => {
+      const status = response.statusCode;
+      response.resume();
+      socket.terminate();
+      resolve(status);
+    });
+    socket.once('open', () => {
+      socket.terminate();
+      reject(new Error('Expected the server to reject the WebSocket handshake.'));
+    });
     socket.once('error', reject);
   });
 }
@@ -55,22 +72,42 @@ test('same-host browser origins can connect', async (t) => {
 
 test('rejects WebSocket handshakes from a different host', async (t) => {
   const url = await startTestServer(t);
-  const statusCode = await new Promise((resolve, reject) => {
-    const socket = new WebSocket(url, { headers: { Origin: 'http://attacker.example' } });
-    socket.once('unexpected-response', (_request, response) => {
-      const status = response.statusCode;
-      response.resume();
-      socket.terminate();
-      resolve(status);
-    });
-    socket.once('open', () => {
-      socket.terminate();
-      reject(new Error('Expected the server to reject a cross-host origin.'));
-    });
-    socket.once('error', reject);
+  const statusCode = await rejectedHandshakeStatus(url, { Origin: 'http://attacker.example' });
+
+  assert.equal(statusCode, 403);
+});
+
+test('rejects same-host WebSocket origins from a different scheme', async (t) => {
+  const url = await startTestServer(t);
+  const statusCode = await rejectedHandshakeStatus(url, {
+    Origin: url.replace(/^ws:/, 'https:')
   });
 
   assert.equal(statusCode, 403);
+});
+
+test('ignores forwarded protocol headers from untrusted clients', async (t) => {
+  const url = await startTestServer(t);
+  const statusCode = await rejectedHandshakeStatus(url, {
+    Origin: url.replace(/^ws:/, 'https:'),
+    'X-Forwarded-Proto': 'https'
+  });
+
+  assert.equal(statusCode, 403);
+});
+
+test('accepts HTTPS origins forwarded by an explicitly trusted TLS proxy', async (t) => {
+  const url = await startTestServer(t, { trustedProxyAddresses: new Set(['127.0.0.1']) });
+  const socket = await connect(url, {
+    headers: {
+      Origin: url.replace(/^ws:/, 'https:'),
+      'X-Forwarded-Proto': 'https'
+    }
+  });
+  t.after(() => socket.terminate());
+
+  socket.send(JSON.stringify({ type: 'join', username: 'Ana' }));
+  assert.equal((await waitFor(socket, 'welcome')).username, 'Ana');
 });
 
 test('join flow: welcome, duplicate name rejected, broadcast only to joined', async (t) => {

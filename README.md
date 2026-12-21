@@ -219,6 +219,12 @@ The default Nearbit port is `5050`. Override with `PORT` and `HOST`
 environment variables, e.g. `PORT=8080 HOST=127.0.0.1 npm start`.
 Requires Node.js 20 or newer. Run the tests with `npm test`.
 
+When a reverse proxy terminates TLS, set `TRUSTED_PROXY_IPS` to a comma-separated
+list of the proxy's exact source IP addresses. The proxy must preserve `Host`
+and overwrite `X-Forwarded-Proto` with one `http` or `https` value; forwarding
+headers from other addresses are ignored. Restrict direct access to the backend
+to the trusted proxy.
+
 ## Development Roadmap
 
 ### v0.1.0-alpha
