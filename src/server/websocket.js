@@ -1,4 +1,5 @@
 const { WebSocketServer, WebSocket } = require('ws');
+const { isIP } = require('node:net');
 const { LIMITS, MESSAGE_TYPES } = require('../shared/constants');
 const { createClientRegistry } = require('./clients');
 const { parseClientMessage, serialize } = require('./protocol');
@@ -9,10 +10,29 @@ const TRUSTED_PROXY_ADDRESSES = new Set((process.env.TRUSTED_PROXY_IPS || '')
 	.map((address) => address.trim().toLowerCase())
 	.filter(Boolean));
 
+function normalizeIpAddress(address) {
+	if (typeof address !== 'string') return null;
+
+	const normalizedAddress = address.trim().toLowerCase();
+	const family = isIP(normalizedAddress);
+	if (family === 4) return `ipv4:${normalizedAddress}`;
+	if (family !== 6) return null;
+
+	const canonicalAddress = new URL(`http://[${normalizedAddress}]/`).hostname.slice(1, -1);
+	const mappedIPv4 = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u.exec(canonicalAddress);
+	if (mappedIPv4) {
+		const high = Number.parseInt(mappedIPv4[1], 16);
+		const low = Number.parseInt(mappedIPv4[2], 16);
+		return `ipv4:${[high >> 8, high & 0xff, low >> 8, low & 0xff].join('.')}`;
+	}
+
+	return `ipv6:${canonicalAddress}`;
+}
+
 function getRequestProtocol(req, trustedProxyAddresses) {
 	if (req.socket.encrypted) return 'https:';
 
-	const remoteAddress = req.socket.remoteAddress?.toLowerCase();
+	const remoteAddress = normalizeIpAddress(req.socket.remoteAddress);
 	if (!remoteAddress || !trustedProxyAddresses.has(remoteAddress)) return 'http:';
 
 	const forwardedProtocol = req.headers['x-forwarded-proto'];
@@ -37,12 +57,15 @@ function isAllowedOrigin(origin, req, trustedProxyAddresses) {
 }
 
 function attachWebSocketServer(server, { trustedProxyAddresses = TRUSTED_PROXY_ADDRESSES } = {}) {
+	const normalizedTrustedProxyAddresses = new Set(
+		Array.from(trustedProxyAddresses, normalizeIpAddress).filter(Boolean)
+	);
 	const registry = createClientRegistry();
 	const websocketServer = new WebSocketServer({
 		server,
 		maxPayload: LIMITS.payloadBytes,
 		verifyClient: ({ origin, req }, done) => {
-			const allowed = isAllowedOrigin(origin, req, trustedProxyAddresses);
+			const allowed = isAllowedOrigin(origin, req, normalizedTrustedProxyAddresses);
 			done(allowed, 403, 'WebSocket origin is not allowed.');
 		}
 	});
