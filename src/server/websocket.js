@@ -55,8 +55,11 @@ function attachWebSocketServer(server, { trustedProxyAddresses = TRUSTED_PROXY_A
 		}
 		const client = registry.addClient(socket, null);
 		client.isAlive = true;
-		client.eventWindowStart = Date.now();
-		client.eventCount = 0;
+		const now = Date.now();
+		client.rateBuckets = {
+			events: { windowStart: now, count: 0 },
+			messages: { windowStart: now, count: 0 }
+		};
 		socket.on('pong', () => { client.isAlive = true; });
 		socket.on('message', (raw) => handleMessage(registry, socket, raw, messageHistory));
 		socket.on('close', () => handleDisconnect(registry, socket));
@@ -79,22 +82,25 @@ function attachWebSocketServer(server, { trustedProxyAddresses = TRUSTED_PROXY_A
 	return websocketServer;
 }
 
-function isRateLimited(client) {
+function isRateLimited(client, bucketName) {
 	const now = Date.now();
-	if (now - client.eventWindowStart >= LIMITS.rateWindowMs) {
-		client.eventWindowStart = now;
-		client.eventCount = 0;
+	const bucket = client.rateBuckets[bucketName];
+	if (now - bucket.windowStart >= LIMITS.rateWindowMs) {
+		bucket.windowStart = now;
+		bucket.count = 0;
 	}
-	client.eventCount += 1;
-	return client.eventCount > LIMITS.eventsPerWindow;
+	bucket.count += 1;
+	const limit = bucketName === 'messages' ? LIMITS.messagesPerWindow : LIMITS.eventsPerWindow;
+	return bucket.count > limit;
 }
 
 function handleMessage(registry, socket, raw, messageHistory) {
 	const client = registry.getClient(socket);
 	if (!client) return;
-	if (isRateLimited(client)) return sendError(socket, 'Muitos eventos em pouco tempo. Aguarde um instante.');
 
 	const result = parseClientMessage(raw);
+	const bucketName = !result.error && result.value.type === MESSAGE_TYPES.MESSAGE ? 'messages' : 'events';
+	if (isRateLimited(client, bucketName)) return sendError(socket, 'Muitos eventos em pouco tempo. Aguarde um instante.');
 	if (result.error) return sendError(socket, result.error);
 
 	const payload = result.value;
