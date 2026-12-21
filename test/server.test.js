@@ -136,6 +136,20 @@ test('join flow: welcome, duplicate name rejected, broadcast only to joined', as
   assert.equal(lurker.events.filter((e) => e.type === 'user_list').length, 0);
 });
 
+test('rejects Greek usernames that differ only by final sigma casing', async (t) => {
+  const url = await startTestServer(t);
+  const first = await connect(url);
+  const duplicate = await connect(url);
+  t.after(() => [first, duplicate].forEach((socket) => socket.terminate()));
+
+  first.send(JSON.stringify({ type: 'join', username: 'ΟΣ' }));
+  assert.equal((await waitFor(first, 'welcome')).username, 'ΟΣ');
+
+  duplicate.send(JSON.stringify({ type: 'join', username: 'οσ' }));
+  const error = await waitFor(duplicate, 'error');
+  assert.match(error.message, /já está em uso/);
+});
+
 test('typing bursts do not consume the message rate limit', async (t) => {
   const url = await startTestServer(t);
   const socket = await connect(url);
