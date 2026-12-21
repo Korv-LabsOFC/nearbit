@@ -137,6 +137,7 @@ test('a rejected join can be retried without duplicate or stale sockets', async 
 	const joinForm = document.querySelector('#join-form');
 	const usernameInput = document.querySelector('#username');
 	const joinError = document.querySelector('#join-error');
+	const userList = document.querySelector('#user-list');
 	const submitJoin = () => joinForm.dispatch('submit');
 
 	usernameInput.value = '   ';
@@ -160,8 +161,10 @@ test('a rejected join can be retried without duplicate or stale sockets', async 
 	assert.equal(joinError.textContent, 'Esse nome já está em uso. Escolha outro.');
 	assert.ok(firstSocket.closeCalls > 0);
 
-	usernameInput.value = 'Bia';
+	// The server normalizes to NFC; preserve that identity for alerts and the “(você)” label.
+	usernameInput.value = 'Cafe\u0301';
 	submitJoin();
+	assert.equal(usernameInput.value, 'Café');
 	assert.equal(FakeWebSocket.instances.length, 2);
 	const secondSocket = FakeWebSocket.instances[1];
 
@@ -171,8 +174,14 @@ test('a rejected join can be retried without duplicate or stale sockets', async 
 	assert.deepEqual(secondSocket.sent, []);
 
 	secondSocket.open();
-	assert.deepEqual(secondSocket.sent.map(JSON.parse), [{ type: 'join', username: 'Bia' }]);
-	secondSocket.receive({ type: 'welcome', username: 'Bia' });
+	assert.deepEqual(secondSocket.sent.map(JSON.parse), [{ type: 'join', username: 'Café' }]);
+	secondSocket.receive({ type: 'welcome', username: 'Café' });
+	secondSocket.receive({ type: 'user_list', users: ['Café', 'Bia'] });
+	assert.equal(userList.children[0].textContent, 'Café (você)');
+	assert.equal(userList.children[1].textContent, 'Bia');
+	const { shouldAlertForMessage } = await import('../public/js/preferences.mjs');
+	assert.equal(shouldAlertForMessage({ ready: true, isOwnMessage: 'Café' === usernameInput.value.trim() }), false);
+	assert.equal(shouldAlertForMessage({ ready: true, isOwnMessage: 'Bia' === usernameInput.value.trim() }), true);
 	submitJoin();
 	assert.equal(FakeWebSocket.instances.length, 2);
 	assert.equal(timers.size, 0);

@@ -78,7 +78,9 @@ window.addEventListener?.('pagehide', clearJoinAckTimer);
 joinForm.addEventListener('submit', (event) => {
 	event.preventDefault();
 	if (joinPending || hasJoinedBefore) return;
-	username = usernameInput.value.trim();
+	// Keep client identity checks aligned with the server's NFC normalization.
+	username = usernameInput.value.normalize('NFC').trim();
+	usernameInput.value = username;
 	if (!username) {
 		joinError.textContent = 'O nome de usuário não pode ficar vazio.';
 		return;
