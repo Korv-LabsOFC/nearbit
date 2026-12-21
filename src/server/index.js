@@ -11,7 +11,7 @@ function createServer(options = {}) {
 
 	app.disable('x-powered-by');
 	app.use((_request, response, next) => {
-		response.setHeader('Content-Security-Policy', "default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data:; frame-ancestors 'none'");
+		response.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; connect-src 'self' ws: wss:; img-src 'self' data:; frame-ancestors 'none'");
 		response.setHeader('X-Frame-Options', 'DENY');
 		response.setHeader('X-Content-Type-Options', 'nosniff');
 		response.setHeader('Referrer-Policy', 'no-referrer');
