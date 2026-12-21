@@ -24,6 +24,15 @@ test('rejects invisible word joiners in usernames without changing valid message
   });
 });
 
+test('rejects soft hyphens in usernames without changing valid messages', () => {
+  const result = parseClientMessage(JSON.stringify({ type: 'join', username: 'A\u00adna' }));
+
+  assert.equal(result.error, 'O nome de usuário contém caracteres não permitidos.');
+  assert.deepEqual(parseClientMessage(JSON.stringify({ type: 'message', content: 'A\u00adna' })), {
+    value: { type: 'message', content: 'A\u00adna' }
+  });
+});
+
 test('rejects malformed JSON and oversized messages', () => {
   assert.equal(parseClientMessage('{bad').error, 'A mensagem precisa ser um JSON válido.');
   const maximumContent = 'x'.repeat(500);
