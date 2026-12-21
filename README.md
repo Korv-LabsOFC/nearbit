@@ -241,10 +241,12 @@ to the trusted proxy.
 
 ### v0.2
 
-* Multi-user typing indicator
-* Better reconnection
-* Optional notification sounds and browser notifications
-* System messages
+* [x] Session-only message history (latest 50 messages)
+* [x] Locale-aware timestamps
+* [x] Optional notification sounds and browser notifications
+* [x] Multi-user typing indicator
+* [x] Improved reconnection handling
+* [x] Join/leave system messages
 
 ### v0.3
 

@@ -16,6 +16,8 @@
 * [x] Timestamps com preferência de idioma do navegador
 * [x] Sons e notificações opcionais
 * [x] Indicador de digitação com múltiplos usuários
+* [x] Recuperação quando a entrada ou reconexão falha
+* [x] Mensagens de sistema ao entrar e sair da conversa
 
 ## v0.3
 
