@@ -23,10 +23,18 @@ function createClientRegistry() {
 			.map((client) => client.username);
 	}
 
+	function normalizeUsername(username) {
+		// Case-insensitive matching treats Greek final sigma (ς) like sigma (σ).
+		return username
+			.normalize('NFC')
+			.toLocaleLowerCase()
+			.replace(/\u03c2/gu, '\u03c3');
+	}
+
 	function isUsernameTaken(username) {
-		const wanted = username.normalize('NFC').toLocaleLowerCase();
+		const wanted = normalizeUsername(username);
 		return getUsernames().some(
-			(current) => current.normalize('NFC').toLocaleLowerCase() === wanted
+			(current) => normalizeUsername(current) === wanted
 		);
 	}
 
