@@ -9,6 +9,12 @@ test('accepts a valid join event', () => {
   });
 });
 
+test('rejects invisible bidirectional formatting controls in usernames', () => {
+  const result = parseClientMessage(JSON.stringify({ type: 'join', username: 'Ana\u061c' }));
+
+  assert.equal(result.error, 'O nome de usuário contém caracteres não permitidos.');
+});
+
 test('rejects malformed JSON and oversized messages', () => {
   assert.equal(parseClientMessage('{bad').error, 'A mensagem precisa ser um JSON válido.');
   const maximumContent = 'x'.repeat(500);

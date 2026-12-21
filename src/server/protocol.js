@@ -30,7 +30,7 @@ function parseClientMessage(raw) {
 	}
 }
 
-const UNSAFE_USERNAME_CHARS = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/u;
+const UNSAFE_USERNAME_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/u;
 
 function validateText(value, maxLength, field, label) {
 	if (typeof value !== 'string') return { error: `O ${label} precisa ser texto.` };
