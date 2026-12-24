@@ -98,15 +98,20 @@ joinForm.addEventListener('submit', (event) => {
 		},
 		onStatus: (state) => {
 			if (socket !== attemptSocket) return;
-			const displayState = state === 'open' && hasJoinedBefore && !joined ? 'joining' : state;
-			setConnectionStatus(connection, connectionLabel, displayState);
-			if (state === 'open') sendJoin(attemptSocket);
-			if (state === 'closed' || state === 'connect-failed') {
-				clearJoinAckTimer();
-				joined = false;
-				if (!hasJoinedBefore) joinPending = false;
-			}
-			if (state === 'connect-failed' && hasJoinedBefore) {
+				const displayState = state === 'open' && hasJoinedBefore && !joined ? 'joining' : state;
+				setConnectionStatus(connection, connectionLabel, displayState);
+				if (state === 'open') sendJoin(attemptSocket);
+				if (state === 'closed' || state === 'connect-failed') {
+					clearJoinAckTimer();
+					joined = false;
+					if (!hasJoinedBefore) {
+						joinPending = false;
+						if (state === 'connect-failed') {
+							joinError.textContent = 'Não foi possível conectar ao servidor. Verifique sua rede e tente novamente.';
+						}
+					}
+				}
+				if (state === 'connect-failed' && hasJoinedBefore) {
 				if (joinRetries < 5) joinRetries += 1;
 				else returnToJoinScreen();
 			}
