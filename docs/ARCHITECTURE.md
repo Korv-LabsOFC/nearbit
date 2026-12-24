@@ -16,7 +16,7 @@ Gerenciador de clientes em memória
 
 `src/server/index.js` cria o servidor HTTP, serve `public/` e expõe `/health`. O módulo `websocket.js` anexa um `WebSocketServer` ao mesmo servidor, portanto HTTP e WebSocket usam a mesma porta (`5050` por padrão).
 
-`clients.js` mantém as conexões ativas em memória. Cada socket começa sem nome e só pode publicar mensagens depois de enviar um evento `join`. Ao fechar, o cliente é removido e os demais recebem um evento de sistema e uma nova lista de usuários.
+`clients.js` mantém conexões e membership de sala em memória. Cada socket começa sem nome e sem sala; só pode publicar depois de um `join` aceito. Usernames continuam únicos no servidor inteiro. Mensagens, digitação, avisos de entrada/saída e listas de usuários são enviados somente aos membros daquela sala.
 
 ## Cliente
 
@@ -28,7 +28,7 @@ O navegador é uma aplicação Vanilla JavaScript dividida por responsabilidade:
 * `ui.js` atualiza status, contadores e a lista de participantes que estão digitando.
 * `app.js` coordena formulários e estado da tela.
 
-Não há banco de dados: o servidor mantém em memória apenas as 50 mensagens mais recentes para reproduzi-las a quem entra durante a mesma execução. O buffer é apagado quando o processo reinicia; nenhuma mensagem é persistida em disco.
+Não há banco de dados: cada sala mantém até 50 mensagens recentes durante a execução. O servidor mantém até 32 salas; quando precisa abrir outra, remove a sala inativa menos recentemente usada, exceto a sala padrão `geral`. Se todas as salas estiverem ativas, novas entradas em uma sala ainda não existente são recusadas. O estado é apagado quando o processo reinicia; nenhuma mensagem é persistida em disco. Salas são abertas, não mecanismos de privacidade.
 
 ## Segurança básica
 
