@@ -157,8 +157,9 @@ The current alpha supports:
 
 * Username selection
 * Joining a Nearbit server
+* Joining an open room by name (`geral` by default)
 * Real-time messaging
-* Replay of the latest 50 messages to clients joining during the current server session; the in-memory history is cleared on restart
+* Replay of the latest 50 messages per room during the current server session; room history is cleared on restart
 * Online user list
 * Join and leave events
 * Multi-user typing indicator
@@ -181,6 +182,8 @@ Nearbit is an **open LAN room**: there is no authentication and no TLS.
 Anyone on the same network can join with any free display name and read
 the traffic. Never expose the port to the internet (port-forwarding,
 tunnels, public hosting).
+
+Named rooms are not private: anyone on the LAN who knows a room name can join it.
 
 ## Security Principles
 
@@ -250,7 +253,7 @@ to the trusted proxy.
 
 ### v0.3
 
-* Rooms
+* [x] Independent open rooms (`geral` by default)
 * File transfer
 * Images
 * Device discovery

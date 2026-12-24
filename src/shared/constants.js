@@ -12,9 +12,12 @@ function parseHost(value) {
 const PORT = parsePort(process.env.PORT);
 const HOST = parseHost(process.env.HOST);
 
+const DEFAULT_ROOM = 'geral';
 const LIMITS = Object.freeze({
 	username: 24,
 	message: 500,
+	roomName: 24,
+	roomCount: 32,
 	payloadBytes: 16 * 1024,
 	clients: 100,
 	historyMessages: 50,
@@ -35,4 +38,4 @@ const MESSAGE_TYPES = Object.freeze({
 	ERROR: 'error'
 });
 
-module.exports = { HOST, LIMITS, MESSAGE_TYPES, PORT, parseHost, parsePort };
+module.exports = { DEFAULT_ROOM, HOST, LIMITS, MESSAGE_TYPES, PORT, parseHost, parsePort };

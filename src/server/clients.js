@@ -2,7 +2,7 @@ function createClientRegistry() {
 	const clients = new Map();
 
 	function addClient(socket, username) {
-		const client = { socket, username };
+		const client = { socket, username, room: null };
 		clients.set(socket, client);
 		return client;
 	}
@@ -17,10 +17,19 @@ function createClientRegistry() {
 		return clients.get(socket);
 	}
 
-	function getUsernames() {
+	function getUsernames(room = undefined) {
 		return [...clients.values()]
-			.filter((client) => client.username)
+			.filter((client) => client.username && (room === undefined || client.room === room))
 			.map((client) => client.username);
+	}
+
+	function hasClientsInRoom(room) {
+		return [...clients.values()].some((client) => client.username && client.room === room);
+	}
+
+	function isClientInRoom(socket, room) {
+		const client = clients.get(socket);
+		return Boolean(client && client.username && client.room === room);
 	}
 
 	function normalizeUsername(username) {
@@ -47,7 +56,9 @@ function createClientRegistry() {
 		forEachClient,
 		getClient,
 		getUsernames,
+		hasClientsInRoom,
 		isUsernameTaken,
+		isClientInRoom,
 		removeClient,
 		get size() {
 			return clients.size;

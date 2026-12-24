@@ -22,11 +22,16 @@
 				</div>
 				<form class="join-form" id="join-form">
 					<label for="username">Como você quer aparecer?</label>
-					<div class="input-row">
-						<input id="username" name="username" type="text" data-max-graphemes="24" autocomplete="nickname" placeholder="Seu nome" required>
-						<button type="submit">Entrar <span aria-hidden="true">↗</span></button>
-					</div>
-					<p class="form-error" id="join-error" role="alert"></p>
+						<div class="input-row">
+							<input id="username" name="username" type="text" data-max-graphemes="24" autocomplete="nickname" placeholder="Seu nome" required>
+							<button type="submit">Entrar <span aria-hidden="true">↗</span></button>
+						</div>
+						<label for="room-name">Em qual sala?</label>
+						<div class="input-row">
+							<input id="room-name" name="room" type="text" data-max-graphemes="24" autocomplete="off" value="geral" aria-describedby="room-hint" required>
+						</div>
+						<p class="form-hint" id="room-hint">Salas são abertas: qualquer pessoa na rede que souber o nome pode entrar.</p>
+						<p class="form-error" id="join-error" role="alert"></p>
 				</form>
 				<p class="join-note"><span class="status-dot"></span> Esta conversa fica na rede local. <span>Nearbit · KORV Labs</span></p>
 			</section>
@@ -42,7 +47,7 @@
 						<div class="conversation-heading">
 							<div>
 								<p class="eyebrow">SALA ABERTA</p>
-								<h2>Agora, por perto</h2>
+								<h2 id="room-title">#geral</h2>
 							</div>
 							<span class="online-count" id="online-count">0 online</span>
 						</div>

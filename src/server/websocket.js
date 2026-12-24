@@ -1,12 +1,13 @@
 const { WebSocketServer, WebSocket } = require('ws');
 const { isIP } = require('node:net');
-const { LIMITS, MESSAGE_TYPES } = require('../shared/constants');
+const { DEFAULT_ROOM, LIMITS, MESSAGE_TYPES } = require('../shared/constants');
 const { createClientRegistry } = require('./clients');
 const { parseClientMessage, serialize } = require('./protocol');
 
 const HEARTBEAT_MS = 30_000;
 const UNJOINED_CLIENT_TIMEOUT_MS = 30_000;
 const MAX_BUFFERED_BYTES = 1024 * 1024;
+const DEFAULT_ROOM_KEY = normalizeRoomKey(DEFAULT_ROOM);
 const TRUSTED_PROXY_ADDRESSES = new Set((process.env.TRUSTED_PROXY_IPS || '')
 	.split(',')
 	.map((address) => address.trim().toLowerCase())
@@ -74,7 +75,7 @@ function attachWebSocketServer(server, {
 			done(allowed, 403, 'WebSocket origin is not allowed.');
 		}
 	});
-	const messageHistory = [];
+	const rooms = new Map([[DEFAULT_ROOM_KEY, { key: DEFAULT_ROOM_KEY, name: DEFAULT_ROOM, messages: [] }]]);
 
 	websocketServer.on('connection', (socket) => {
 		if (registry.size >= LIMITS.clients) {
@@ -93,7 +94,7 @@ function attachWebSocketServer(server, {
 			messages: { windowStart: now, count: 0, rateLimitErrorSent: false }
 		};
 		socket.on('pong', () => { client.isAlive = true; });
-		socket.on('message', (raw) => handleMessage(registry, socket, raw, messageHistory));
+		socket.on('message', (raw) => handleMessage(registry, socket, raw, rooms));
 		socket.on('close', () => handleDisconnect(registry, socket));
 		socket.on('error', () => handleDisconnect(registry, socket));
 	});
@@ -127,7 +128,37 @@ function isRateLimited(client, bucketName) {
 	return bucket.count > limit;
 }
 
-function handleMessage(registry, socket, raw, messageHistory) {
+function normalizeRoomKey(roomName) {
+	return roomName.normalize('NFC').toLowerCase().replace(/\u03c2/gu, '\u03c3');
+}
+
+function touchRoom(rooms, room) {
+	rooms.delete(room.key);
+	rooms.set(room.key, room);
+}
+
+function getOrCreateRoom(registry, rooms, roomName) {
+	const key = normalizeRoomKey(roomName);
+	const existingRoom = rooms.get(key);
+	if (existingRoom) {
+		touchRoom(rooms, existingRoom);
+		return existingRoom;
+	}
+
+	if (rooms.size >= LIMITS.roomCount) {
+		const inactiveRoom = [...rooms.values()].find((room) =>
+			room.key !== DEFAULT_ROOM_KEY && !registry.hasClientsInRoom(room.key)
+		);
+		if (!inactiveRoom) return null;
+		rooms.delete(inactiveRoom.key);
+	}
+
+	const room = { key, name: roomName, messages: [] };
+	rooms.set(key, room);
+	return room;
+}
+
+function handleMessage(registry, socket, raw, rooms) {
 	const client = registry.getClient(socket);
 	if (!client) return;
 
@@ -144,53 +175,64 @@ function handleMessage(registry, socket, raw, messageHistory) {
 	if (result.error) return sendError(socket, result.error);
 
 	const payload = result.value;
-	if (payload.type === MESSAGE_TYPES.JOIN) return joinClient(registry, socket, payload.username, messageHistory);
-	if (!client.username) return sendError(socket, 'Entre com um nome antes de enviar eventos.');
+	if (payload.type === MESSAGE_TYPES.JOIN) {
+		return joinClient(registry, socket, payload.username, payload.room ?? DEFAULT_ROOM, rooms);
+	}
+	if (payload.type === MESSAGE_TYPES.PING) return send(socket, MESSAGE_TYPES.PONG);
+	if (!client.username || !client.room || !registry.isClientInRoom(socket, client.room)) {
+		return sendError(socket, 'Entre em uma sala antes de enviar eventos.');
+	}
+	const room = rooms.get(client.room);
+	if (!room) return sendError(socket, 'A sala desta conexão não está disponível. Entre novamente.');
+	touchRoom(rooms, room);
 
 	if (payload.type === MESSAGE_TYPES.MESSAGE) {
 		const message = { sender: client.username, content: payload.content, timestamp: new Date().toISOString() };
-		messageHistory.push(message);
-		if (messageHistory.length > LIMITS.historyMessages) messageHistory.shift();
-		broadcast(registry, MESSAGE_TYPES.MESSAGE, message);
+		room.messages.push(message);
+		if (room.messages.length > LIMITS.historyMessages) room.messages.shift();
+		broadcast(registry, room.key, MESSAGE_TYPES.MESSAGE, message);
 	} else if (payload.type === MESSAGE_TYPES.TYPING) {
-		broadcast(registry, MESSAGE_TYPES.TYPING, { sender: client.username, active: payload.active }, socket);
-	} else if (payload.type === MESSAGE_TYPES.PING) {
-		send(socket, MESSAGE_TYPES.PONG);
+		broadcast(registry, room.key, MESSAGE_TYPES.TYPING, { sender: client.username, active: payload.active }, socket);
 	}
 }
 
-function joinClient(registry, socket, username, messageHistory) {
+function joinClient(registry, socket, username, roomName, rooms) {
 	const client = registry.getClient(socket);
 	if (!client || client.username) return sendError(socket, 'Esta conexão já entrou no servidor.');
 	if (registry.isUsernameTaken(username)) return sendError(socket, 'Esse nome já está em uso. Escolha outro.');
+	const room = getOrCreateRoom(registry, rooms, roomName);
+	if (!room) return sendError(socket, 'O limite de salas ativas foi atingido. Tente novamente mais tarde.');
 
 	clearTimeout(client.joinTimeout);
 	client.joinTimeout = undefined;
 	client.username = username;
-	send(socket, MESSAGE_TYPES.WELCOME, { username });
-	for (const message of messageHistory) send(socket, MESSAGE_TYPES.MESSAGE, message);
-	broadcast(registry, MESSAGE_TYPES.SYSTEM, { content: `${username} entrou na conversa.` });
-	broadcastUserList(registry);
+	client.room = room.key;
+	send(socket, MESSAGE_TYPES.WELCOME, { username, room: room.name });
+	for (const message of room.messages) send(socket, MESSAGE_TYPES.MESSAGE, message);
+	broadcast(registry, room.key, MESSAGE_TYPES.SYSTEM, { content: `${username} entrou na conversa.` });
+	broadcastUserList(registry, room.key);
 }
 
 function handleDisconnect(registry, socket) {
 	const client = registry.removeClient(socket);
 	if (client) clearTimeout(client.joinTimeout);
-	if (client && client.username) {
-		broadcast(registry, MESSAGE_TYPES.SYSTEM, { content: `${client.username} saiu da conversa.` });
-		broadcastUserList(registry);
+	if (client && client.username && client.room) {
+		broadcast(registry, client.room, MESSAGE_TYPES.SYSTEM, { content: `${client.username} saiu da conversa.` });
+		broadcastUserList(registry, client.room);
 	}
 }
 
-function broadcast(registry, type, data, excludedSocket = null) {
-	// Only joined clients receive room traffic; merely connecting is not joining.
+function broadcast(registry, room, type, data, excludedSocket = null) {
+	// A socket receives room traffic only while the registry confirms membership in that room.
 	registry.forEachClient((client) => {
-		if (client.username && client.socket !== excludedSocket) send(client.socket, type, data);
+		if (client.socket !== excludedSocket && registry.isClientInRoom(client.socket, room)) {
+			send(client.socket, type, data);
+		}
 	});
 }
 
-function broadcastUserList(registry) {
-	broadcast(registry, MESSAGE_TYPES.USER_LIST, { users: registry.getUsernames() });
+function broadcastUserList(registry, room) {
+	broadcast(registry, room, MESSAGE_TYPES.USER_LIST, { users: registry.getUsernames(room) });
 }
 
 function send(socket, type, data) {

@@ -18,6 +18,21 @@ test('accepts a valid join event', () => {
   });
 });
 
+test('accepts an optional room name and normalizes it independently', () => {
+  assert.deepEqual(parseClientMessage(JSON.stringify({
+    type: 'join', username: 'Ana', room: '  Cafe\u0301 A  '
+  })), {
+    value: { type: 'join', username: 'Ana', room: 'Café A' }
+  });
+});
+
+test('rejects empty, unsafe, unsupported, and oversized room names', () => {
+  for (const room of ['  ', 'Sala\u202e', 'Sala/Privada']) {
+    assert.match(parseClientMessage(JSON.stringify({ type: 'join', username: 'Ana', room })).error, /sala/i);
+  }
+  assert.match(parseClientMessage(JSON.stringify({ type: 'join', username: 'Ana', room: 'a'.repeat(25) })).error, /24/);
+});
+
 test('rejects username controls even when they appear at trimmed edges', () => {
   const invalidUsernames = ['\tAna', 'Ana\n', '\uFEFFAna', 'Ana\uFEFF'];
 

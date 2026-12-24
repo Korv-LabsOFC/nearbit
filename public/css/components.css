@@ -3,6 +3,7 @@
 .connection.is-online .status-dot, .join-note .status-dot { background: #5a9b69; }
 .connection.is-offline .status-dot { background: #aaa; }
 .form-error { min-height: 20px; margin: 10px 0 0; color: var(--accent-dark); font: 12px Arial, sans-serif; }
+.form-hint { margin: 8px 0 10px; color: var(--muted); font: 11px/1.5 Arial, sans-serif; }
 .online-count { color: var(--muted); font: 12px Arial, sans-serif; }
 .panel-heading { display: flex; justify-content: space-between; padding-bottom: 14px; border-bottom: 1px solid var(--line); font: 700 12px Arial, sans-serif; text-transform: uppercase; letter-spacing: .08em; }
 .panel-count { color: var(--accent-dark); }

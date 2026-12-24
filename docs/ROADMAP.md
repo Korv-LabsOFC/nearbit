@@ -21,7 +21,7 @@
 
 ## v0.3
 
-* Salas independentes
+* [x] Salas independentes
 * Transferência de arquivos e imagens
 * Descoberta automática de servidores na LAN
 

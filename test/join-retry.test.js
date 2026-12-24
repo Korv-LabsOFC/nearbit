@@ -133,11 +133,13 @@ test('a rejected join can be retried without duplicate or stale sockets', async 
 		}
 	});
 
-	await import('../public/js/app.js?join-retry-regression');
-	const joinForm = document.querySelector('#join-form');
-	const usernameInput = document.querySelector('#username');
-	const joinError = document.querySelector('#join-error');
-	const userList = document.querySelector('#user-list');
+		await import('../public/js/app.js?join-retry-regression');
+		const joinForm = document.querySelector('#join-form');
+		const usernameInput = document.querySelector('#username');
+		const roomInput = document.querySelector('#room-name');
+		const roomTitle = document.querySelector('#room-title');
+		const joinError = document.querySelector('#join-error');
+		const userList = document.querySelector('#user-list');
 	const submitJoin = () => joinForm.dispatch('submit');
 
 	usernameInput.value = '   ';
@@ -161,21 +163,23 @@ test('a rejected join can be retried without duplicate or stale sockets', async 
 	assert.equal(joinError.textContent, 'Esse nome já está em uso. Escolha outro.');
 	assert.ok(firstSocket.closeCalls > 0);
 
-	// The server normalizes to NFC; preserve that identity for alerts and the “(você)” label.
-	usernameInput.value = 'Cafe\u0301';
-	submitJoin();
-	assert.equal(usernameInput.value, 'Café');
+		// The server normalizes to NFC; preserve that identity for alerts and the “(você)” label.
+		usernameInput.value = 'Cafe\u0301';
+		roomInput.value = 'Projeto A';
+		submitJoin();
+		assert.equal(usernameInput.value, 'Café');
 	assert.equal(FakeWebSocket.instances.length, 2);
 	const secondSocket = FakeWebSocket.instances[1];
 
 	// A late event from the rejected connection must not submit or accept a stale join.
 	firstSocket.open();
 	firstSocket.receive({ type: 'welcome', username: 'Ana' });
-	assert.deepEqual(secondSocket.sent, []);
+		assert.deepEqual(secondSocket.sent, []);
 
-	secondSocket.open();
-	assert.deepEqual(secondSocket.sent.map(JSON.parse), [{ type: 'join', username: 'Café' }]);
-	secondSocket.receive({ type: 'welcome', username: 'Café' });
+		secondSocket.open();
+		assert.deepEqual(secondSocket.sent.map(JSON.parse), [{ type: 'join', username: 'Café', room: 'Projeto A' }]);
+		secondSocket.receive({ type: 'welcome', username: 'Café', room: 'Projeto A' });
+		assert.equal(roomTitle.textContent, '#Projeto A');
 	secondSocket.receive({ type: 'user_list', users: ['Café', 'Bia'] });
 	assert.equal(userList.children[0].textContent, 'Café (você)');
 	assert.equal(userList.children[1].textContent, 'Bia');

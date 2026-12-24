@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const WebSocket = require('ws');
 const { createServer } = require('../src/server/index');
+const { LIMITS } = require('../src/shared/constants');
 
 async function startTestServer(t, options = {}, {
   listenHost = '127.0.0.1',
@@ -71,7 +72,9 @@ test('same-host browser origins can connect', async (t) => {
   t.after(() => socket.terminate());
 
   socket.send(JSON.stringify({ type: 'join', username: 'Ana' }));
-  assert.equal((await waitFor(socket, 'welcome')).username, 'Ana');
+  const welcome = await waitFor(socket, 'welcome');
+  assert.equal(welcome.username, 'Ana');
+  assert.equal(welcome.room, 'geral');
 });
 
 test('rejects WebSocket handshakes from a different host', async (t) => {
@@ -438,6 +441,132 @@ test('new clients receive only the latest 50 messages from the current session',
   assert.deepEqual(replay.map((message) => message.content), Array.from({ length: 50 }, (_, index) => `msg-${index + 1}`));
   assert.ok(firstReplayIndex > welcomeIndex);
   assert.ok(replay.every((message) => Number.isFinite(Date.parse(message.timestamp))));
+});
+
+test('named rooms isolate messages, typing, presence, system events, and history', async (t) => {
+  const url = await startTestServer(t);
+  const ana = await connect(url);
+  const bia = await connect(url);
+  const caio = await connect(url);
+  const dora = await connect(url);
+  const eva = await connect(url);
+  const sockets = [ana, bia, caio, dora, eva];
+  t.after(() => sockets.forEach((socket) => socket.terminate()));
+
+  ana.send(JSON.stringify({ type: 'join', username: 'Ana', room: 'Projeto' }));
+  assert.equal((await waitFor(ana, 'welcome')).room, 'Projeto');
+  await waitFor(ana, 'system');
+  await waitFor(ana, 'user_list');
+
+  bia.send(JSON.stringify({ type: 'join', username: 'Bia', room: 'Outro' }));
+  assert.equal((await waitFor(bia, 'welcome')).room, 'Outro');
+  await waitFor(bia, 'system');
+  await waitFor(bia, 'user_list');
+
+  caio.send(JSON.stringify({ type: 'join', username: 'Caio', room: 'projeto' }));
+  assert.equal((await waitFor(caio, 'welcome')).room, 'Projeto');
+  await waitForCount(ana, 'system', 2);
+  await waitForCount(ana, 'user_list', 2);
+  await waitFor(caio, 'user_list');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  assert.deepEqual(ana.events.filter((event) => event.type === 'user_list').at(-1).users, ['Ana', 'Caio']);
+  assert.deepEqual(bia.events.filter((event) => event.type === 'user_list').map((event) => event.users), [['Bia']]);
+  assert.deepEqual(bia.events.filter((event) => event.type === 'system').map((event) => event.content), ['Bia entrou na conversa.']);
+
+  ana.send(JSON.stringify({ type: 'message', content: 'Mensagem do projeto' }));
+  assert.equal((await waitFor(ana, 'message')).content, 'Mensagem do projeto');
+  assert.equal((await waitFor(caio, 'message')).content, 'Mensagem do projeto');
+  bia.send(JSON.stringify({ type: 'message', content: 'Mensagem de outro' }));
+  assert.equal((await waitFor(bia, 'message')).content, 'Mensagem de outro');
+
+  ana.send(JSON.stringify({ type: 'typing', active: true }));
+  assert.equal((await waitFor(caio, 'typing')).sender, 'Ana');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(ana.events.some((event) => event.type === 'message' && event.content === 'Mensagem de outro'), false);
+  assert.equal(bia.events.some((event) => event.type === 'typing'), false);
+
+  const caioClosed = new Promise((resolve) => caio.once('close', resolve));
+  caio.close();
+  await caioClosed;
+  await waitForCount(ana, 'system', 3);
+  await waitForCount(ana, 'user_list', 3);
+  assert.deepEqual(ana.events.filter((event) => event.type === 'system').map((event) => event.content), [
+    'Ana entrou na conversa.', 'Caio entrou na conversa.', 'Caio saiu da conversa.'
+  ]);
+
+  const anaClosed = new Promise((resolve) => ana.once('close', resolve));
+  ana.close();
+  await anaClosed;
+
+  dora.send(JSON.stringify({ type: 'join', username: 'Dora', room: 'PROJETO' }));
+  assert.equal((await waitFor(dora, 'welcome')).room, 'Projeto');
+  assert.deepEqual((await waitForCount(dora, 'message', 1)).map((event) => event.content), ['Mensagem do projeto']);
+
+  eva.send(JSON.stringify({ type: 'join', username: 'Eva', room: 'outro' }));
+  assert.equal((await waitFor(eva, 'welcome')).room, 'Outro');
+  assert.deepEqual((await waitForCount(eva, 'message', 1)).map((event) => event.content), ['Mensagem de outro']);
+});
+
+test('room names compare Greek final sigma like ordinary sigma', async (t) => {
+  const url = await startTestServer(t);
+  const first = await connect(url);
+  const second = await connect(url);
+  t.after(() => [first, second].forEach((socket) => socket.terminate()));
+
+  first.send(JSON.stringify({ type: 'join', username: 'Sigma1', room: 'ΟΣ' }));
+  assert.equal((await waitFor(first, 'welcome')).room, 'ΟΣ');
+  await waitFor(first, 'system');
+  await waitFor(first, 'user_list');
+
+  second.send(JSON.stringify({ type: 'join', username: 'Sigma2', room: 'οσ' }));
+  assert.equal((await waitFor(second, 'welcome')).room, 'ΟΣ');
+  await waitForCount(first, 'system', 2);
+  const lists = await waitForCount(first, 'user_list', 2);
+  assert.deepEqual(lists.at(-1).users, ['Sigma1', 'Sigma2']);
+});
+
+test('usernames remain globally unique across different rooms', async (t) => {
+  const url = await startTestServer(t);
+  const first = await connect(url);
+  const duplicate = await connect(url);
+  t.after(() => [first, duplicate].forEach((socket) => socket.terminate()));
+
+  first.send(JSON.stringify({ type: 'join', username: 'MesmoNome', room: 'um' }));
+  await waitFor(first, 'welcome');
+  duplicate.send(JSON.stringify({ type: 'join', username: 'mesmonome', room: 'dois' }));
+  assert.match((await waitFor(duplicate, 'error')).message, /já está em uso/);
+});
+
+test('room limit rejects a new active room but reuses an inactive slot', async (t) => {
+  const url = await startTestServer(t);
+  const sockets = [];
+  t.after(() => sockets.forEach((socket) => socket.terminate()));
+
+  for (let index = 0; index < LIMITS.roomCount; index += 1) {
+    const socket = await connect(url);
+    sockets.push(socket);
+    const room = index === 0 ? 'geral' : `bounded-${index}`;
+    socket.send(JSON.stringify({ type: 'join', username: `Bound${index}`, ...(index === 0 ? {} : { room }) }));
+    assert.equal((await waitFor(socket, 'welcome')).room, room);
+  }
+
+  const defaultJoiner = await connect(url);
+  sockets.push(defaultJoiner);
+  defaultJoiner.send(JSON.stringify({ type: 'join', username: 'DefaultExtra' }));
+  assert.equal((await waitFor(defaultJoiner, 'welcome')).room, 'geral');
+
+  const overflow = await connect(url);
+  sockets.push(overflow);
+  const overflowJoin = JSON.stringify({ type: 'join', username: 'Overflow', room: 'extra' });
+  overflow.send(overflowJoin);
+  assert.match((await waitFor(overflow, 'error')).message, /limite de salas ativas/);
+
+  const inactiveRoomClosed = new Promise((resolve) => sockets[1].once('close', resolve));
+  sockets[1].close();
+  await inactiveRoomClosed;
+  overflow.send(overflowJoin);
+  assert.equal((await waitFor(overflow, 'welcome')).room, 'extra');
 });
 
 test('terminates WebSocket clients that never join within the timeout', async (t) => {

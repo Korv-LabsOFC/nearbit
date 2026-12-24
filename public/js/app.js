@@ -11,6 +11,8 @@ const joinScreen = document.querySelector('#join-screen');
 const chatScreen = document.querySelector('#chat-screen');
 const joinForm = document.querySelector('#join-form');
 const usernameInput = document.querySelector('#username');
+const roomInput = document.querySelector('#room-name');
+const roomTitle = document.querySelector('#room-title');
 const joinError = document.querySelector('#join-error');
 const messageForm = document.querySelector('#message-form');
 const messageInput = document.querySelector('#message-input');
@@ -23,6 +25,7 @@ const typingIndicator = document.querySelector('#typing-indicator');
 const onlineCount = document.querySelector('#online-count');
 const panelCount = document.querySelector('#panel-count');
 let username = '';
+let roomName = 'geral';
 let typingTimer;
 let typingActive = false;
 const typingExpiryTimers = new Map();
@@ -48,6 +51,7 @@ function enforceGraphemeLimit(input) {
 }
 
 usernameInput.addEventListener('input', () => enforceGraphemeLimit(usernameInput));
+roomInput.addEventListener('input', () => enforceGraphemeLimit(roomInput));
 
 function clearJoinAckTimer() {
 	window.clearTimeout(joinAckTimer);
@@ -85,7 +89,9 @@ function startJoinAckTimer(attemptSocket) {
 }
 
 function sendJoin(attemptSocket) {
-	if (attemptSocket.send({ type: 'join', username })) startJoinAckTimer(attemptSocket);
+	const payload = { type: 'join', username };
+	if (roomName.normalize('NFC').toLowerCase() !== 'geral') payload.room = roomName;
+	if (attemptSocket.send(payload)) startJoinAckTimer(attemptSocket);
 }
 
 window.addEventListener?.('pagehide', clearJoinAckTimer);
@@ -93,9 +99,11 @@ window.addEventListener?.('pagehide', clearJoinAckTimer);
 joinForm.addEventListener('submit', (event) => {
 	event.preventDefault();
 	if (joinPending || hasJoinedBefore) return;
-	// Keep client identity checks aligned with the server's NFC normalization.
-	username = usernameInput.value.normalize('NFC').trim();
-	usernameInput.value = username;
+		// Keep client identity checks aligned with the server's NFC normalization.
+		username = usernameInput.value.normalize('NFC').trim();
+		roomName = roomInput.value.normalize('NFC').trim() || 'geral';
+		usernameInput.value = username;
+		roomInput.value = roomName;
 	if (!username) {
 		joinError.textContent = 'O nome de usuário não pode ficar vazio.';
 		return;
@@ -166,9 +174,12 @@ function handleEvent(event) {
 	if (event.type === 'welcome') {
 		if (joined) return;
 		clearJoinAckTimer();
-		joined = true;
-		hasJoinedBefore = true;
-		joinPending = false;
+			joined = true;
+			hasJoinedBefore = true;
+			roomName = event.room || roomName;
+			roomInput.value = roomName;
+			roomTitle.textContent = `#${roomName}`;
+			joinPending = false;
 		joinRetries = 0;
 		window.clearTimeout(joinRetryTimer);
 		joinRetryTimer = undefined;
