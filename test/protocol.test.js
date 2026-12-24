@@ -18,6 +18,18 @@ test('accepts a valid join event', () => {
   });
 });
 
+test('rejects username controls even when they appear at trimmed edges', () => {
+  const invalidUsernames = ['\tAna', 'Ana\n', '\uFEFFAna', 'Ana\uFEFF'];
+
+  for (const username of invalidUsernames) {
+    assert.equal(
+      parseClientMessage(JSON.stringify({ type: 'join', username })).error,
+      'O nome de usuário contém caracteres não permitidos.',
+      JSON.stringify(username)
+    );
+  }
+});
+
 test('rejects invisible bidirectional formatting controls in usernames', () => {
   const result = parseClientMessage(JSON.stringify({ type: 'join', username: 'Ana\u061c' }));
 

@@ -35,10 +35,11 @@ const UNSAFE_USERNAME_CHARS = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u2
 function validateText(value, maxLength, field, label) {
 	if (typeof value !== 'string') return { error: `O ${label} precisa ser texto.` };
 
-	const text = value.normalize('NFC').trim();
-	if (field === 'username' && UNSAFE_USERNAME_CHARS.test(text)) {
+	const normalizedValue = value.normalize('NFC');
+	if (field === 'username' && UNSAFE_USERNAME_CHARS.test(normalizedValue)) {
 		return { error: 'O nome de usuário contém caracteres não permitidos.' };
 	}
+	const text = normalizedValue.trim();
 	if (!text) return { error: `O ${label} não pode ficar vazio.` };
 	if (countGraphemes(text) > maxLength) return { error: `O ${label} pode ter no máximo ${maxLength} caracteres.` };
 
