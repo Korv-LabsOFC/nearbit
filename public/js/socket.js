@@ -1,5 +1,6 @@
 const RECONNECT_DELAY = 1800;
 const CONNECTION_TIMEOUT_MS = 10_000;
+const MAX_BUFFERED_BYTES = 1024 * 1024;
 
 export function createSocket({ onEvent, onStatus }) {
 	let socket;
@@ -40,7 +41,7 @@ export function createSocket({ onEvent, onStatus }) {
 	return {
 		connect,
 		send(payload) {
-			if (socket?.readyState !== WebSocket.OPEN) return false;
+			if (socket?.readyState !== WebSocket.OPEN || socket.bufferedAmount >= MAX_BUFFERED_BYTES) return false;
 			socket.send(JSON.stringify(payload));
 			return true;
 		},
