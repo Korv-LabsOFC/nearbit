@@ -298,6 +298,31 @@ test('the message rate limit still allows 60 messages and rejects the next', asy
   assert.equal(socket.events.filter((event) => event.type === 'message').length, 60);
 });
 
+test('rate-limit errors are sent once per quota during a burst', async (t) => {
+  const url = await startTestServer(t);
+  const socket = await connect(url);
+  t.after(() => socket.terminate());
+
+  socket.send(JSON.stringify({ type: 'join', username: 'Ana' }));
+  await waitFor(socket, 'welcome');
+  for (let index = 0; index < 70; index += 1) {
+    socket.send(JSON.stringify({ type: 'ping' }));
+  }
+  await waitForCount(socket, 'pong', 59);
+  await waitForCount(socket, 'error', 1);
+
+  for (let index = 0; index < 70; index += 1) {
+    socket.send(JSON.stringify({ type: 'message', content: `burst-${index}` }));
+  }
+  await waitForCount(socket, 'message', 60);
+  await waitForCount(socket, 'error', 2);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+
+  assert.equal(socket.events.filter((event) => event.type === 'error').length, 2);
+  assert.equal(socket.events.filter((event) => event.type === 'pong').length, 59);
+  assert.equal(socket.events.filter((event) => event.type === 'message').length, 60);
+});
+
 test('health endpoint responds with security headers', async (t) => {
   const url = await startTestServer(t);
   const response = await fetch(url.replace('ws://', 'http://') + '/health');

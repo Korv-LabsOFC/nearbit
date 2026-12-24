@@ -88,8 +88,8 @@ function attachWebSocketServer(server, {
 		client.isAlive = true;
 		const now = Date.now();
 		client.rateBuckets = {
-			events: { windowStart: now, count: 0 },
-			messages: { windowStart: now, count: 0 }
+			events: { windowStart: now, count: 0, rateLimitErrorSent: false },
+			messages: { windowStart: now, count: 0, rateLimitErrorSent: false }
 		};
 		socket.on('pong', () => { client.isAlive = true; });
 		socket.on('message', (raw) => handleMessage(registry, socket, raw, messageHistory));
@@ -119,6 +119,7 @@ function isRateLimited(client, bucketName) {
 	if (now - bucket.windowStart >= LIMITS.rateWindowMs) {
 		bucket.windowStart = now;
 		bucket.count = 0;
+		bucket.rateLimitErrorSent = false;
 	}
 	bucket.count += 1;
 	const limit = bucketName === 'messages' ? LIMITS.messagesPerWindow : LIMITS.eventsPerWindow;
@@ -131,7 +132,14 @@ function handleMessage(registry, socket, raw, messageHistory) {
 
 	const result = parseClientMessage(raw);
 	const bucketName = !result.error && result.value.type === MESSAGE_TYPES.MESSAGE ? 'messages' : 'events';
-	if (isRateLimited(client, bucketName)) return sendError(socket, 'Muitos eventos em pouco tempo. Aguarde um instante.');
+	if (isRateLimited(client, bucketName)) {
+		const bucket = client.rateBuckets[bucketName];
+		if (!bucket.rateLimitErrorSent) {
+			bucket.rateLimitErrorSent = true;
+			sendError(socket, 'Muitos eventos em pouco tempo. Aguarde um instante.');
+		}
+		return;
+	}
 	if (result.error) return sendError(socket, result.error);
 
 	const payload = result.value;
