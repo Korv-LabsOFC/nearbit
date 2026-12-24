@@ -7,6 +7,7 @@ const { parseClientMessage, serialize } = require('./protocol');
 const HEARTBEAT_MS = 30_000;
 const UNJOINED_CLIENT_TIMEOUT_MS = 30_000;
 const MAX_BUFFERED_BYTES = 1024 * 1024;
+const EMPTY_CONTROL_PAYLOAD = Buffer.alloc(0);
 const DEFAULT_ROOM_KEY = normalizeRoomKey(DEFAULT_ROOM);
 const TRUSTED_PROXY_ADDRESSES = new Set((process.env.TRUSTED_PROXY_IPS || '')
 	.split(',')
@@ -61,18 +62,21 @@ function isAllowedOrigin(origin, req, trustedProxyAddresses) {
 
 function attachWebSocketServer(server, {
 	trustedProxyAddresses = TRUSTED_PROXY_ADDRESSES,
-	unjoinedClientTimeoutMs = UNJOINED_CLIENT_TIMEOUT_MS
+	unjoinedClientTimeoutMs = UNJOINED_CLIENT_TIMEOUT_MS,
+	heartbeatIntervalMs = HEARTBEAT_MS
 } = {}) {
 	const normalizedTrustedProxyAddresses = new Set(
 		Array.from(trustedProxyAddresses, normalizeIpAddress).filter(Boolean)
 	);
 	const registry = createClientRegistry();
-	const websocketServer = new WebSocketServer({
-		server,
-		maxPayload: LIMITS.payloadBytes,
-		verifyClient: ({ origin, req }, done) => {
-			const allowed = isAllowedOrigin(origin, req, normalizedTrustedProxyAddresses);
-			done(allowed, 403, 'WebSocket origin is not allowed.');
+		const websocketServer = new WebSocketServer({
+			server,
+			maxPayload: LIMITS.payloadBytes,
+			perMessageDeflate: false,
+			autoPong: false,
+			verifyClient: ({ origin, req }, done) => {
+				const allowed = isAllowedOrigin(origin, req, normalizedTrustedProxyAddresses);
+				done(allowed, 403, 'WebSocket origin is not allowed.');
 		}
 	});
 	const rooms = new Map([[DEFAULT_ROOM_KEY, { key: DEFAULT_ROOM_KEY, name: DEFAULT_ROOM, messages: [] }]]);
@@ -93,6 +97,7 @@ function attachWebSocketServer(server, {
 			events: { windowStart: now, count: 0, rateLimitErrorSent: false },
 			messages: { windowStart: now, count: 0, rateLimitErrorSent: false }
 		};
+		socket.on('ping', (payload) => sendControlFrame(socket, 'pong', payload));
 		socket.on('pong', () => { client.isAlive = true; });
 		socket.on('message', (raw) => handleMessage(registry, socket, raw, rooms));
 		socket.on('close', () => handleDisconnect(registry, socket));
@@ -104,11 +109,11 @@ function attachWebSocketServer(server, {
 			if (!client.isAlive) {
 				client.socket.terminate();
 				return;
-			}
-			client.isAlive = false;
-			client.socket.ping();
-		});
-	}, HEARTBEAT_MS);
+				}
+				client.isAlive = false;
+				sendControlFrame(client.socket, 'ping');
+			});
+		}, heartbeatIntervalMs);
 	heartbeat.unref();
 	websocketServer.on('close', () => clearInterval(heartbeat));
 
@@ -235,17 +240,39 @@ function broadcastUserList(registry, room) {
 	broadcast(registry, room, MESSAGE_TYPES.USER_LIST, { users: registry.getUsernames(room) });
 }
 
-function send(socket, type, data) {
+// With compression disabled, bufferedAmount is queued socket bytes plus Sender bytes still pending.
+function getServerFrameByteLength(message) {
+	const payloadBytes = Buffer.byteLength(message, 'utf8');
+	const headerBytes = payloadBytes < 126 ? 2 : payloadBytes < 65_536 ? 4 : 10;
+	return payloadBytes + headerBytes;
+}
+
+function getServerControlFrameByteLength(payload = EMPTY_CONTROL_PAYLOAD) {
+	const payloadBytes = Buffer.isBuffer(payload) ? payload.length : Buffer.byteLength(payload, 'utf8');
+	return payloadBytes + 2;
+}
+
+function sendControlFrame(socket, method, payload = EMPTY_CONTROL_PAYLOAD) {
 	if (socket.readyState !== WebSocket.OPEN) return;
-	if (socket.bufferedAmount >= MAX_BUFFERED_BYTES) {
+	if (socket.bufferedAmount + getServerControlFrameByteLength(payload) > MAX_BUFFERED_BYTES) {
 		socket.terminate();
 		return;
 	}
-	socket.send(serialize(type, data));
+	socket[method](payload);
+}
+
+function send(socket, type, data) {
+	if (socket.readyState !== WebSocket.OPEN) return;
+	const message = serialize(type, data);
+	if (socket.bufferedAmount + getServerFrameByteLength(message) > MAX_BUFFERED_BYTES) {
+		socket.terminate();
+		return;
+	}
+	socket.send(message);
 }
 
 function sendError(socket, message) {
 	send(socket, MESSAGE_TYPES.ERROR, { message });
 }
 
-module.exports = { attachWebSocketServer };
+module.exports = { attachWebSocketServer, getServerControlFrameByteLength, getServerFrameByteLength };

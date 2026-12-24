@@ -3,8 +3,15 @@ const assert = require('node:assert/strict');
 const WebSocket = require('ws');
 const { createServer } = require('../src/server/index');
 const { LIMITS } = require('../src/shared/constants');
+const { getServerControlFrameByteLength, getServerFrameByteLength } = require('../src/server/websocket');
+const MAX_BUFFERED_BYTES = 1024 * 1024;
 
-async function startTestServer(t, options = {}, {
+async function startTestServer(t, options = {}, networkOptions = {}) {
+	const { url } = await startTestServerWithHandle(t, options, networkOptions);
+	return url;
+}
+
+async function startTestServerWithHandle(t, options = {}, {
   listenHost = '127.0.0.1',
   connectHost = listenHost
 } = {}) {
@@ -16,7 +23,7 @@ async function startTestServer(t, options = {}, {
     await new Promise((resolve) => server.close(resolve));
   });
   const formattedHost = connectHost.includes(':') ? `[${connectHost}]` : connectHost;
-  return `ws://${formattedHost}:${server.address().port}`;
+  return { url: `ws://${formattedHost}:${server.address().port}`, websocketServer };
 }
 
 function connect(url, options = {}) {
@@ -66,6 +73,20 @@ async function waitForCount(socket, type, count, timeoutMs = 5000) {
   throw new Error(`Timed out waiting for ${count} ${type} events; got ${JSON.stringify(socket.events)}`);
 }
 
+function waitForSocketEvent(socket, eventName, timeoutMs = 2000) {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      socket.removeListener(eventName, handleEvent);
+      reject(new Error(`Timed out waiting for WebSocket ${eventName}.`));
+    }, timeoutMs);
+    const handleEvent = (...args) => {
+      clearTimeout(timeout);
+      resolve(args);
+    };
+    socket.once(eventName, handleEvent);
+  });
+}
+
 test('same-host browser origins can connect', async (t) => {
   const url = await startTestServer(t);
   const socket = await connect(url, { headers: { Origin: url.replace(/^ws:/, 'http:') } });
@@ -75,6 +96,142 @@ test('same-host browser origins can connect', async (t) => {
   const welcome = await waitFor(socket, 'welcome');
   assert.equal(welcome.username, 'Ana');
   assert.equal(welcome.room, 'geral');
+});
+
+test('calculates unmasked server data and control frame bytes', () => {
+  assert.equal(getServerFrameByteLength('a'.repeat(125)), 127);
+  assert.equal(getServerFrameByteLength('a'.repeat(126)), 130);
+  assert.equal(getServerFrameByteLength('a'.repeat(65_535)), 65_539);
+  assert.equal(getServerFrameByteLength('a'.repeat(65_536)), 65_546);
+  assert.equal(getServerFrameByteLength('é'), 4);
+  assert.equal(getServerControlFrameByteLength(Buffer.alloc(0)), 2);
+  assert.equal(getServerControlFrameByteLength(Buffer.alloc(125)), 127);
+});
+
+test('counts UTF-8 server frame bytes before crossing the cap without affecting another socket', async (t) => {
+  const { url, websocketServer } = await startTestServerWithHandle(t);
+  const slow = await connect(url);
+  const slowServerSocket = [...websocketServer.clients][0];
+  const fast = await connect(url);
+  t.after(() => [slow, fast].forEach((socket) => socket.terminate()));
+
+  const originalSend = slowServerSocket.send.bind(slowServerSocket);
+  const originalTerminate = slowServerSocket.terminate.bind(slowServerSocket);
+  let sendCalls = 0;
+  let terminateCalls = 0;
+  slowServerSocket.send = (...args) => {
+    sendCalls += 1;
+    return originalSend(...args);
+  };
+  slowServerSocket.terminate = () => {
+    terminateCalls += 1;
+    return originalTerminate();
+  };
+
+  const expectedError = JSON.stringify({ type: 'error', message: 'A mensagem precisa ser um JSON válido.' });
+  const frameBytes = getServerFrameByteLength(expectedError);
+  let bufferedAmount = MAX_BUFFERED_BYTES - frameBytes;
+  Object.defineProperty(slowServerSocket, 'bufferedAmount', {
+    configurable: true,
+    get: () => bufferedAmount
+  });
+
+  slow.send('{');
+  assert.deepEqual(await waitFor(slow, 'error'), JSON.parse(expectedError));
+  assert.equal(sendCalls, 1, 'an exact-fit UTF-8 frame is sent');
+
+  bufferedAmount += 1;
+  const slowClosed = new Promise((resolve) => slow.once('close', resolve));
+  slow.send('{');
+  await slowClosed;
+  assert.equal(terminateCalls, 1, 'the overflowing frame is rejected before it is queued');
+  assert.equal(sendCalls, 1);
+
+  fast.send(JSON.stringify({ type: 'ping' }));
+  assert.equal((await waitFor(fast, 'pong')).type, 'pong');
+  assert.equal(fast.readyState, WebSocket.OPEN, 'the other socket remains healthy');
+});
+
+test('routes protocol pongs through the buffer cap and allows exact fit', async (t) => {
+  const { url, websocketServer } = await startTestServerWithHandle(t);
+  const slow = await connect(url);
+  const fast = await connect(url);
+  t.after(() => [slow, fast].forEach((socket) => socket.terminate()));
+
+  const [slowServerSocket] = websocketServer.clients;
+  let bufferedAmount = MAX_BUFFERED_BYTES - 127;
+  Object.defineProperty(slowServerSocket, 'bufferedAmount', {
+    configurable: true,
+    get: () => bufferedAmount
+  });
+  const payload = Buffer.alloc(125, 0x61);
+  const exactFitPong = waitForSocketEvent(slow, 'pong');
+  slow.ping(payload);
+  assert.deepEqual((await exactFitPong)[0], payload);
+
+  bufferedAmount = MAX_BUFFERED_BYTES - 126;
+  const slowClosed = waitForSocketEvent(slow, 'close');
+  slow.ping(payload);
+  await slowClosed;
+
+  const healthyPong = waitForSocketEvent(fast, 'pong');
+  fast.ping('healthy');
+  assert.deepEqual((await healthyPong)[0], Buffer.from('healthy'));
+  assert.equal(fast.readyState, WebSocket.OPEN);
+});
+
+test('bounds a burst of 60 protocol pings instead of queuing unaccounted auto-pongs', async (t) => {
+  const { url, websocketServer } = await startTestServerWithHandle(t);
+  const slow = await connect(url);
+  const fast = await connect(url);
+  t.after(() => [slow, fast].forEach((socket) => socket.terminate()));
+
+  const [slowServerSocket] = websocketServer.clients;
+  let bufferedAmount = MAX_BUFFERED_BYTES - 5 * 127;
+  let pongCalls = 0;
+  Object.defineProperty(slowServerSocket, 'bufferedAmount', {
+    configurable: true,
+    get: () => bufferedAmount
+  });
+  const originalPong = slowServerSocket.pong.bind(slowServerSocket);
+  slowServerSocket.pong = (payload, ...args) => {
+    pongCalls += 1;
+    bufferedAmount += getServerControlFrameByteLength(payload);
+    return originalPong(payload, ...args);
+  };
+
+  const slowClosed = waitForSocketEvent(slow, 'close');
+  const payload = Buffer.alloc(125, 0x62);
+  for (let index = 0; index < 60; index += 1) slow.ping(payload);
+  await slowClosed;
+  assert.equal(pongCalls, 5, 'five maximum-size pongs fill the exact remaining budget');
+
+  const healthyPong = waitForSocketEvent(fast, 'pong');
+  fast.ping('healthy');
+  assert.deepEqual((await healthyPong)[0], Buffer.from('healthy'));
+  assert.equal(fast.readyState, WebSocket.OPEN);
+});
+
+test('heartbeat pings use the shared buffer cap and continue for healthy clients', async (t) => {
+  const { url, websocketServer } = await startTestServerWithHandle(t, { heartbeatIntervalMs: 500 });
+  const slow = await connect(url);
+  const healthy = await connect(url);
+  t.after(() => [slow, healthy].forEach((socket) => socket.terminate()));
+
+  const [slowServerSocket, healthyServerSocket] = websocketServer.clients;
+  Object.defineProperty(slowServerSocket, 'bufferedAmount', {
+    configurable: true,
+    value: MAX_BUFFERED_BYTES - 1
+  });
+  const slowClosed = waitForSocketEvent(slow, 'close');
+  const healthyPing = waitForSocketEvent(healthy, 'ping');
+  const healthyPong = waitForSocketEvent(healthyServerSocket, 'pong');
+
+  const [pingPayload] = await healthyPing;
+  assert.equal(pingPayload.length, 0);
+  await healthyPong;
+  await slowClosed;
+  assert.equal(healthy.readyState, WebSocket.OPEN);
 });
 
 test('rejects WebSocket handshakes from a different host', async (t) => {
