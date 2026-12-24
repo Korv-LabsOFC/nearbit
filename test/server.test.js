@@ -221,6 +221,42 @@ test('join flow: welcome, duplicate name rejected, broadcast only to joined', as
   assert.equal(lurker.events.filter((e) => e.type === 'user_list').length, 0);
 });
 
+test('terminates a slow client when its outbound buffer reaches the cap', async (t) => {
+  const { server, websocketServer } = createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    for (const client of websocketServer.clients) client.terminate();
+    websocketServer.close();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  const url = `ws://127.0.0.1:${server.address().port}`;
+  const slow = await connect(url);
+  const fast = await connect(url);
+  t.after(() => [slow, fast].forEach((socket) => socket.terminate()));
+
+  slow.send(JSON.stringify({ type: 'join', username: 'Slow' }));
+  await waitFor(slow, 'welcome');
+  fast.send(JSON.stringify({ type: 'join', username: 'Fast' }));
+  await waitFor(fast, 'welcome');
+
+  const serverSockets = Array.from(websocketServer.clients);
+  assert.equal(serverSockets.length, 2);
+  Object.defineProperty(serverSockets[0], 'bufferedAmount', { value: Number.MAX_SAFE_INTEGER });
+  const slowClosed = new Promise((resolve) => {
+    const timeout = setTimeout(() => resolve(false), 2000);
+    slow.once('close', () => {
+      clearTimeout(timeout);
+      resolve(true);
+    });
+  });
+
+  fast.send(JSON.stringify({ type: 'message', content: 'healthy client stays connected' }));
+  assert.equal((await waitFor(fast, 'message')).content, 'healthy client stays connected');
+  assert.equal(await slowClosed, true);
+  assert.equal(fast.readyState, WebSocket.OPEN);
+});
+
 test('joined clients receive join and leave system messages while unjoined clients do not', async (t) => {
   const url = await startTestServer(t);
   const ana = await connect(url);
