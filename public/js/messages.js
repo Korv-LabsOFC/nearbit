@@ -1,4 +1,5 @@
 import { formatMessageTime } from './time.mjs';
+const MAX_RENDERED_ENTRIES = 200;
 
 export function addMessage(container, payload) {
 	const element = document.createElement('article');
@@ -21,6 +22,9 @@ export function addMessage(container, payload) {
 	}
 
 	container.append(element);
+	while (container.childElementCount > MAX_RENDERED_ENTRIES) {
+		container.firstElementChild.remove();
+	}
 	if (payload.type === 'message' || payload.type === 'system') {
 		container.dispatchEvent(new CustomEvent('nearbit:chat-entry-added', { detail: payload }));
 	}
