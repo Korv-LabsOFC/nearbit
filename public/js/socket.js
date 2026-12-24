@@ -1,6 +1,7 @@
 const RECONNECT_DELAY = 1800;
 const CONNECTION_TIMEOUT_MS = 10_000;
 const MAX_BUFFERED_BYTES = 1024 * 1024;
+const textEncoder = new TextEncoder();
 
 export function createSocket({ onEvent, onStatus }) {
 	let socket;
@@ -41,8 +42,13 @@ export function createSocket({ onEvent, onStatus }) {
 	return {
 		connect,
 		send(payload) {
-			if (socket?.readyState !== WebSocket.OPEN || socket.bufferedAmount >= MAX_BUFFERED_BYTES) return false;
-			socket.send(JSON.stringify(payload));
+			const currentSocket = socket;
+			if (currentSocket?.readyState !== WebSocket.OPEN || currentSocket.bufferedAmount >= MAX_BUFFERED_BYTES) return false;
+			const serializedPayload = JSON.stringify(payload);
+			const message = serializedPayload === undefined ? 'undefined' : serializedPayload;
+			const messageBytes = textEncoder.encode(message).byteLength;
+			if (currentSocket.bufferedAmount + messageBytes > MAX_BUFFERED_BYTES) return false;
+			currentSocket.send(message);
 			return true;
 		},
 		close() {
