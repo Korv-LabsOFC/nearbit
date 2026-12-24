@@ -5,6 +5,7 @@ const { createClientRegistry } = require('./clients');
 const { parseClientMessage, serialize } = require('./protocol');
 
 const HEARTBEAT_MS = 30_000;
+const UNJOINED_CLIENT_TIMEOUT_MS = 30_000;
 const TRUSTED_PROXY_ADDRESSES = new Set((process.env.TRUSTED_PROXY_IPS || '')
 	.split(',')
 	.map((address) => address.trim().toLowerCase())
@@ -56,7 +57,10 @@ function isAllowedOrigin(origin, req, trustedProxyAddresses) {
 	}
 }
 
-function attachWebSocketServer(server, { trustedProxyAddresses = TRUSTED_PROXY_ADDRESSES } = {}) {
+function attachWebSocketServer(server, {
+	trustedProxyAddresses = TRUSTED_PROXY_ADDRESSES,
+	unjoinedClientTimeoutMs = UNJOINED_CLIENT_TIMEOUT_MS
+} = {}) {
 	const normalizedTrustedProxyAddresses = new Set(
 		Array.from(trustedProxyAddresses, normalizeIpAddress).filter(Boolean)
 	);
@@ -77,6 +81,10 @@ function attachWebSocketServer(server, { trustedProxyAddresses = TRUSTED_PROXY_A
 			return;
 		}
 		const client = registry.addClient(socket, null);
+		client.joinTimeout = setTimeout(() => {
+			if (!client.username) socket.terminate();
+		}, unjoinedClientTimeoutMs);
+		client.joinTimeout.unref();
 		client.isAlive = true;
 		const now = Date.now();
 		client.rateBuckets = {
@@ -147,6 +155,8 @@ function joinClient(registry, socket, username, messageHistory) {
 	if (!client || client.username) return sendError(socket, 'Esta conexão já entrou no servidor.');
 	if (registry.isUsernameTaken(username)) return sendError(socket, 'Esse nome já está em uso. Escolha outro.');
 
+	clearTimeout(client.joinTimeout);
+	client.joinTimeout = undefined;
 	client.username = username;
 	send(socket, MESSAGE_TYPES.WELCOME, { username });
 	for (const message of messageHistory) send(socket, MESSAGE_TYPES.MESSAGE, message);
@@ -156,6 +166,7 @@ function joinClient(registry, socket, username, messageHistory) {
 
 function handleDisconnect(registry, socket) {
 	const client = registry.removeClient(socket);
+	if (client) clearTimeout(client.joinTimeout);
 	if (client && client.username) {
 		broadcast(registry, MESSAGE_TYPES.SYSTEM, { content: `${client.username} saiu da conversa.` });
 		broadcastUserList(registry);
