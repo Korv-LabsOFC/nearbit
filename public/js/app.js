@@ -24,6 +24,7 @@ const onlineCount = document.querySelector('#online-count');
 const panelCount = document.querySelector('#panel-count');
 let username = '';
 let typingTimer;
+let typingActive = false;
 const typingExpiryTimers = new Map();
 const typingUsers = new Set();
 let socket;
@@ -51,6 +52,20 @@ usernameInput.addEventListener('input', () => enforceGraphemeLimit(usernameInput
 function clearJoinAckTimer() {
 	window.clearTimeout(joinAckTimer);
 	joinAckTimer = undefined;
+}
+
+function resetTypingState() {
+	window.clearTimeout(typingTimer);
+	typingTimer = undefined;
+	typingActive = false;
+}
+
+function stopTyping() {
+	window.clearTimeout(typingTimer);
+	typingTimer = undefined;
+	if (!typingActive) return;
+	typingActive = false;
+	socket?.send({ type: 'typing', active: false });
 }
 
 function startJoinAckTimer(attemptSocket) {
@@ -99,11 +114,12 @@ joinForm.addEventListener('submit', (event) => {
 		onStatus: (state) => {
 			if (socket !== attemptSocket) return;
 				const displayState = state === 'open' && hasJoinedBefore && !joined ? 'joining' : state;
-				setConnectionStatus(connection, connectionLabel, displayState);
-				if (state === 'open') sendJoin(attemptSocket);
-				if (state === 'closed' || state === 'connect-failed') {
-					clearJoinAckTimer();
-					joined = false;
+					setConnectionStatus(connection, connectionLabel, displayState);
+					if (state === 'open') sendJoin(attemptSocket);
+					if (state === 'closed' || state === 'connect-failed') {
+						resetTypingState();
+						clearJoinAckTimer();
+						joined = false;
 					if (!hasJoinedBefore) {
 						joinPending = false;
 						if (state === 'connect-failed') {
@@ -128,17 +144,17 @@ messageForm.addEventListener('submit', (event) => {
 	if (!content) return;
 	if (!joined || !socket.send({ type: 'message', content })) {
 		addMessage(messages, { type: 'system', content: 'Sem conexão com a sala. Sua mensagem não foi enviada.' });
-		return;
-	}
-	messageInput.value = '';
-	socket.send({ type: 'typing', active: false });
+			return;
+		}
+		messageInput.value = '';
+		stopTyping();
 });
 
 messageInput.addEventListener('input', () => {
 	enforceGraphemeLimit(messageInput);
-	socket?.send({ type: 'typing', active: true });
+	if (!typingActive) typingActive = socket?.send({ type: 'typing', active: true }) === true;
 	window.clearTimeout(typingTimer);
-	typingTimer = window.setTimeout(() => socket?.send({ type: 'typing', active: false }), 900);
+	typingTimer = window.setTimeout(stopTyping, 900);
 });
 
 document.querySelector('#leave-button').addEventListener('click', () => {
@@ -225,7 +241,7 @@ function returnToJoinScreen() {
 	joinRetries = 0;
 	window.clearTimeout(joinRetryTimer);
 	joinRetryTimer = undefined;
-	window.clearTimeout(typingTimer);
+	resetTypingState();
 	for (const timer of typingExpiryTimers.values()) window.clearTimeout(timer);
 	typingExpiryTimers.clear();
 	typingUsers.clear();
