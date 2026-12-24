@@ -378,3 +378,28 @@ test('new clients receive only the latest 50 messages from the current session',
   assert.ok(firstReplayIndex > welcomeIndex);
   assert.ok(replay.every((message) => Number.isFinite(Date.parse(message.timestamp))));
 });
+
+test('terminates WebSocket clients that never join within the timeout', async (t) => {
+  const url = await startTestServer(t, { unjoinedClientTimeoutMs: 200 });
+  const socket = await connect(url);
+  const closed = new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Unjoined WebSocket was not terminated.')), 2000);
+    socket.once('close', (code) => {
+      clearTimeout(timeout);
+      resolve(code);
+    });
+  });
+
+  assert.equal(await closed, 1006);
+});
+
+test('joining before the timeout keeps a WebSocket connection open', async (t) => {
+  const url = await startTestServer(t, { unjoinedClientTimeoutMs: 100 });
+  const socket = await connect(url);
+  t.after(() => socket.terminate());
+  socket.send(JSON.stringify({ type: 'join', username: 'Ana' }));
+
+  await waitFor(socket, 'welcome');
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.equal(socket.readyState, WebSocket.OPEN);
+});

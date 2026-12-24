@@ -32,6 +32,8 @@ O nome é obrigatório, recebe `trim`, tem limite de 24 caracteres percebidos (c
 
 Por conexão, o servidor limita a 60 mensagens válidas `message` e, separadamente, a 60 outros eventos de entrada por janela de 10 segundos. Eventos de digitação não consomem a cota de mensagens.
 
+Conexões WebSocket que não enviam o evento `join` em até 30 segundos são encerradas pelo servidor; o prazo é cancelado quando a entrada é aceita.
+
 ## Servidor para cliente
 
 Boas-vindas:
