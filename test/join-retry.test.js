@@ -355,11 +355,89 @@ test('returns to the join form after five automatic WebSocket handshake retries 
 	assert.equal(chatScreen.classList.values.has('is-hidden'), true);
 	assert.equal(joinScreen.classList.values.has('is-hidden'), false);
 		assert.match(joinError.textContent, /Tente entrar novamente/);
-		assert.ok(FakeWebSocket.instances.at(-1).closeCalls > 0);
-		assert.equal(timers.size, 0);
+			assert.ok(FakeWebSocket.instances.at(-1).closeCalls > 0);
+			assert.equal(timers.size, 0);
+		});
+
+test('times out a pending handshake so the user can retry joining', async (t) => {
+	const elements = new Map();
+	const document = {
+		querySelector(selector) {
+			if (!elements.has(selector)) elements.set(selector, new FakeElement());
+			return elements.get(selector);
+		},
+		createElement() { return new FakeElement(); }
+	};
+	let nextTimer = 1;
+	const timers = new Map();
+	const window = {
+		location: { protocol: 'http:', host: 'nearbit.test' },
+		setTimeout(callback, delay) {
+			const id = nextTimer++;
+			timers.set(id, { callback, delay });
+			return id;
+		},
+		clearTimeout(id) { timers.delete(id); },
+		reload() {}
+	};
+	const previousGlobals = {
+		document: globalThis.document,
+		window: globalThis.window,
+		WebSocket: globalThis.WebSocket,
+		CustomEvent: globalThis.CustomEvent
+	};
+	globalThis.document = document;
+	globalThis.window = window;
+	globalThis.WebSocket = FakeWebSocket;
+	globalThis.CustomEvent = FakeCustomEvent;
+	FakeWebSocket.instances = [];
+	t.after(() => {
+		for (const [key, value] of Object.entries(previousGlobals)) {
+			if (value === undefined) delete globalThis[key];
+			else globalThis[key] = value;
+		}
 	});
 
-test('times out silent join acknowledgements and cleans up stale events and timers', async (t) => {
+	await import('../public/js/app.js?pending-handshake-timeout');
+	const joinForm = document.querySelector('#join-form');
+	const usernameInput = document.querySelector('#username');
+	const joinError = document.querySelector('#join-error');
+	const joinScreen = document.querySelector('#join-screen');
+	const chatScreen = document.querySelector('#chat-screen');
+	joinScreen.classList.remove('is-hidden');
+	chatScreen.classList.add('is-hidden');
+
+	function runTimer(delay) {
+		const next = [...timers].find(([, timer]) => timer.delay === delay);
+		assert.ok(next, `expected a pending ${delay}ms timer`);
+		timers.delete(next[0]);
+		next[1].callback();
+	}
+
+	usernameInput.value = 'Ana';
+	joinForm.dispatch('submit');
+	const pendingSocket = FakeWebSocket.instances[0];
+	assert.deepEqual([...timers.values()].map((timer) => timer.delay), [10_000]);
+	runTimer(10_000);
+	assert.ok(pendingSocket.closeCalls > 0);
+	assert.equal(joinError.textContent, 'Não foi possível conectar ao servidor. Verifique sua rede e tente novamente.');
+	assert.equal(joinScreen.classList.values.has('is-hidden'), false);
+	assert.equal(chatScreen.classList.values.has('is-hidden'), true);
+	assert.deepEqual([...timers.values()].map((timer) => timer.delay), [1800]);
+
+	usernameInput.value = 'Bia';
+	joinForm.dispatch('submit');
+	assert.equal(FakeWebSocket.instances.length, 2);
+	assert.equal(timers.size, 1, 'retry replaces the scheduled reconnect with its own connection timeout');
+	const retrySocket = FakeWebSocket.instances[1];
+	retrySocket.open();
+	assert.deepEqual(retrySocket.sent.map(JSON.parse), [{ type: 'join', username: 'Bia' }]);
+	retrySocket.receive({ type: 'welcome', username: 'Bia' });
+	assert.equal(chatScreen.classList.values.has('is-hidden'), false);
+	assert.equal(timers.size, 0);
+});
+
+	test('times out silent join acknowledgements and cleans up stale events and timers', async (t) => {
 	const elements = new Map();
 	const document = {
 		querySelector(selector) {
