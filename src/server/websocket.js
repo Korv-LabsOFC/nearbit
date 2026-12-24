@@ -6,6 +6,7 @@ const { parseClientMessage, serialize } = require('./protocol');
 
 const HEARTBEAT_MS = 30_000;
 const UNJOINED_CLIENT_TIMEOUT_MS = 30_000;
+const MAX_BUFFERED_BYTES = 1024 * 1024;
 const TRUSTED_PROXY_ADDRESSES = new Set((process.env.TRUSTED_PROXY_IPS || '')
 	.split(',')
 	.map((address) => address.trim().toLowerCase())
@@ -193,7 +194,12 @@ function broadcastUserList(registry) {
 }
 
 function send(socket, type, data) {
-	if (socket.readyState === WebSocket.OPEN) socket.send(serialize(type, data));
+	if (socket.readyState !== WebSocket.OPEN) return;
+	if (socket.bufferedAmount >= MAX_BUFFERED_BYTES) {
+		socket.terminate();
+		return;
+	}
+	socket.send(serialize(type, data));
 }
 
 function sendError(socket, message) {
