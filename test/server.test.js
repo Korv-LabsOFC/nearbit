@@ -3,8 +3,15 @@ const assert = require('node:assert/strict');
 const WebSocket = require('ws');
 const { createServer } = require('../src/server/index');
 const { LIMITS } = require('../src/shared/constants');
+const { getServerFrameByteLength } = require('../src/server/websocket');
+const MAX_BUFFERED_BYTES = 1024 * 1024;
 
-async function startTestServer(t, options = {}, {
+async function startTestServer(t, options = {}, networkOptions = {}) {
+	const { url } = await startTestServerWithHandle(t, options, networkOptions);
+	return url;
+}
+
+async function startTestServerWithHandle(t, options = {}, {
   listenHost = '127.0.0.1',
   connectHost = listenHost
 } = {}) {
@@ -16,7 +23,7 @@ async function startTestServer(t, options = {}, {
     await new Promise((resolve) => server.close(resolve));
   });
   const formattedHost = connectHost.includes(':') ? `[${connectHost}]` : connectHost;
-  return `ws://${formattedHost}:${server.address().port}`;
+  return { url: `ws://${formattedHost}:${server.address().port}`, websocketServer };
 }
 
 function connect(url, options = {}) {
@@ -75,6 +82,58 @@ test('same-host browser origins can connect', async (t) => {
   const welcome = await waitFor(socket, 'welcome');
   assert.equal(welcome.username, 'Ana');
   assert.equal(welcome.room, 'geral');
+});
+
+test('calculates unmasked server frame bytes across UTF-8 length boundaries', () => {
+  assert.equal(getServerFrameByteLength('a'.repeat(125)), 127);
+  assert.equal(getServerFrameByteLength('a'.repeat(126)), 130);
+  assert.equal(getServerFrameByteLength('a'.repeat(65_535)), 65_539);
+  assert.equal(getServerFrameByteLength('a'.repeat(65_536)), 65_546);
+  assert.equal(getServerFrameByteLength('é'), 4);
+});
+
+test('counts UTF-8 server frame bytes before crossing the cap without affecting another socket', async (t) => {
+  const { url, websocketServer } = await startTestServerWithHandle(t);
+  const slow = await connect(url);
+  const slowServerSocket = [...websocketServer.clients][0];
+  const fast = await connect(url);
+  t.after(() => [slow, fast].forEach((socket) => socket.terminate()));
+
+  const originalSend = slowServerSocket.send.bind(slowServerSocket);
+  const originalTerminate = slowServerSocket.terminate.bind(slowServerSocket);
+  let sendCalls = 0;
+  let terminateCalls = 0;
+  slowServerSocket.send = (...args) => {
+    sendCalls += 1;
+    return originalSend(...args);
+  };
+  slowServerSocket.terminate = () => {
+    terminateCalls += 1;
+    return originalTerminate();
+  };
+
+  const expectedError = JSON.stringify({ type: 'error', message: 'A mensagem precisa ser um JSON válido.' });
+  const frameBytes = getServerFrameByteLength(expectedError);
+  let bufferedAmount = MAX_BUFFERED_BYTES - frameBytes;
+  Object.defineProperty(slowServerSocket, 'bufferedAmount', {
+    configurable: true,
+    get: () => bufferedAmount
+  });
+
+  slow.send('{');
+  assert.deepEqual(await waitFor(slow, 'error'), JSON.parse(expectedError));
+  assert.equal(sendCalls, 1, 'an exact-fit UTF-8 frame is sent');
+
+  bufferedAmount += 1;
+  const slowClosed = new Promise((resolve) => slow.once('close', resolve));
+  slow.send('{');
+  await slowClosed;
+  assert.equal(terminateCalls, 1, 'the overflowing frame is rejected before it is queued');
+  assert.equal(sendCalls, 1);
+
+  fast.send(JSON.stringify({ type: 'ping' }));
+  assert.equal((await waitFor(fast, 'pong')).type, 'pong');
+  assert.equal(fast.readyState, WebSocket.OPEN, 'the other socket remains healthy');
 });
 
 test('rejects WebSocket handshakes from a different host', async (t) => {

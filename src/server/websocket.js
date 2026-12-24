@@ -67,12 +67,13 @@ function attachWebSocketServer(server, {
 		Array.from(trustedProxyAddresses, normalizeIpAddress).filter(Boolean)
 	);
 	const registry = createClientRegistry();
-	const websocketServer = new WebSocketServer({
-		server,
-		maxPayload: LIMITS.payloadBytes,
-		verifyClient: ({ origin, req }, done) => {
-			const allowed = isAllowedOrigin(origin, req, normalizedTrustedProxyAddresses);
-			done(allowed, 403, 'WebSocket origin is not allowed.');
+		const websocketServer = new WebSocketServer({
+			server,
+			maxPayload: LIMITS.payloadBytes,
+			perMessageDeflate: false,
+			verifyClient: ({ origin, req }, done) => {
+				const allowed = isAllowedOrigin(origin, req, normalizedTrustedProxyAddresses);
+				done(allowed, 403, 'WebSocket origin is not allowed.');
 		}
 	});
 	const rooms = new Map([[DEFAULT_ROOM_KEY, { key: DEFAULT_ROOM_KEY, name: DEFAULT_ROOM, messages: [] }]]);
@@ -235,17 +236,25 @@ function broadcastUserList(registry, room) {
 	broadcast(registry, room, MESSAGE_TYPES.USER_LIST, { users: registry.getUsernames(room) });
 }
 
+// ws.bufferedAmount counts the unmasked frame bytes written to the socket; compression is disabled above.
+function getServerFrameByteLength(message) {
+	const payloadBytes = Buffer.byteLength(message, 'utf8');
+	const headerBytes = payloadBytes < 126 ? 2 : payloadBytes < 65_536 ? 4 : 10;
+	return payloadBytes + headerBytes;
+}
+
 function send(socket, type, data) {
 	if (socket.readyState !== WebSocket.OPEN) return;
-	if (socket.bufferedAmount >= MAX_BUFFERED_BYTES) {
+	const message = serialize(type, data);
+	if (socket.bufferedAmount + getServerFrameByteLength(message) > MAX_BUFFERED_BYTES) {
 		socket.terminate();
 		return;
 	}
-	socket.send(serialize(type, data));
+	socket.send(message);
 }
 
 function sendError(socket, message) {
 	send(socket, MESSAGE_TYPES.ERROR, { message });
 }
 
-module.exports = { attachWebSocketServer };
+module.exports = { attachWebSocketServer, getServerFrameByteLength };
