@@ -187,6 +187,108 @@ test('a rejected join can be retried without duplicate or stale sockets', async 
 	assert.equal(timers.size, 0);
 });
 
+test('reports typing transitions instead of every input event', async (t) => {
+	const elements = new Map();
+	const document = {
+		querySelector(selector) {
+			if (!elements.has(selector)) elements.set(selector, new FakeElement());
+			return elements.get(selector);
+		},
+		createElement() { return new FakeElement(); }
+	};
+	let nextTimer = 1;
+	const timers = new Map();
+	const window = {
+		location: { protocol: 'http:', host: 'nearbit.test' },
+		setTimeout(callback, delay) {
+			const id = nextTimer++;
+			timers.set(id, { callback, delay });
+			return id;
+		},
+		clearTimeout(id) { timers.delete(id); }
+	};
+	const previousGlobals = {
+		document: globalThis.document,
+		window: globalThis.window,
+		WebSocket: globalThis.WebSocket,
+		CustomEvent: globalThis.CustomEvent
+	};
+	globalThis.document = document;
+	globalThis.window = window;
+	globalThis.WebSocket = FakeWebSocket;
+	globalThis.CustomEvent = FakeCustomEvent;
+	FakeWebSocket.instances = [];
+	t.after(() => {
+		for (const [key, value] of Object.entries(previousGlobals)) {
+			if (value === undefined) delete globalThis[key];
+			else globalThis[key] = value;
+		}
+	});
+
+	await import('../public/js/app.js?typing-transition-regression');
+	const joinForm = document.querySelector('#join-form');
+	const usernameInput = document.querySelector('#username');
+	const messageInput = document.querySelector('#message-input');
+	const messageForm = document.querySelector('#message-form');
+	usernameInput.value = 'Ana';
+	joinForm.dispatch('submit');
+	const socket = FakeWebSocket.instances[0];
+	socket.open();
+	socket.receive({ type: 'welcome', username: 'Ana' });
+
+	messageInput.dataset = { maxGraphemes: '500' };
+	for (let index = 1; index <= 100; index += 1) {
+		messageInput.value = 'x'.repeat(index);
+		messageInput.dispatch('input');
+	}
+	const typingEvents = () => socket.sent.map(JSON.parse).filter((event) => event.type === 'typing');
+	assert.deepEqual(typingEvents(), [{ type: 'typing', active: true }]);
+
+	const [idleTimerId, idleTimer] = [...timers].find(([, timer]) => timer.delay === 900);
+	assert.equal(typeof idleTimer.callback, 'function');
+	timers.delete(idleTimerId);
+	idleTimer.callback();
+	assert.deepEqual(typingEvents(), [
+		{ type: 'typing', active: true },
+		{ type: 'typing', active: false }
+	]);
+
+	messageInput.value = 'next burst';
+	messageInput.dispatch('input');
+	messageForm.dispatch('submit');
+	assert.deepEqual(typingEvents(), [
+		{ type: 'typing', active: true },
+		{ type: 'typing', active: false },
+		{ type: 'typing', active: true },
+		{ type: 'typing', active: false }
+	]);
+	assert.equal(messageInput.value, '');
+
+	messageInput.value = 'typing before disconnect';
+	messageInput.dispatch('input');
+	const [typingTimerId] = [...timers].find(([, timer]) => timer.delay === 900);
+	socket.disconnect();
+	assert.equal(timers.has(typingTimerId), false);
+
+	const [reconnectTimerId, reconnectTimer] = [...timers].find(([, timer]) => timer.delay === 1800);
+	timers.delete(reconnectTimerId);
+	reconnectTimer.callback();
+	const reconnectedSocket = FakeWebSocket.instances[1];
+	reconnectedSocket.open();
+	reconnectedSocket.receive({ type: 'welcome', username: 'Ana' });
+	messageInput.value = 'typing after reconnect';
+	messageInput.dispatch('input');
+	const reconnectedTypingEvents = () => reconnectedSocket.sent.map(JSON.parse).filter((event) => event.type === 'typing');
+	assert.deepEqual(reconnectedTypingEvents(), [{ type: 'typing', active: true }]);
+	messageInput.value = 'message after reconnect';
+	messageForm.dispatch('submit');
+	assert.deepEqual(reconnectedTypingEvents(), [
+		{ type: 'typing', active: true },
+		{ type: 'typing', active: false }
+	]);
+	assert.equal(timers.size, 0);
+});
+
 test('returns to the join form after rejoin retries are exhausted, without reloading', async (t) => {
 	const elements = new Map();
 	const document = {
