@@ -48,6 +48,9 @@ function startServer() {
 	});
 	const shutdown = () => {
 		websocketServer.close();
+		for (const client of websocketServer.clients) {
+			client.close(1001, 'Server shutting down');
+		}
 		server.close(() => process.exit(0));
 		setTimeout(() => process.exit(0), 3000).unref();
 	};
