@@ -41,5 +41,11 @@ body {
 .messages { flex: 1; overflow-y: auto; min-height: 250px; max-height: 55vh; padding: 8px 4px 24px 0; }
 .message-form { display: flex; gap: 14px; border-bottom: 2px solid var(--ink); }
 .message-form input { min-width: 0; flex: 1; padding: 17px 0; outline: 0; background: transparent; }
+.input-row input:focus-visible,
+.message-form input:focus-visible {
+	outline: 2px solid var(--accent-dark);
+	outline-offset: 2px;
+	border-radius: 2px;
+}
 .message-form button { width: 44px; height: 44px; align-self: center; border-radius: 50%; background: var(--accent); color: white; font: 700 1.5rem Georgia, serif; }
 .people-panel { align-self: start; padding-top: 8px; }
