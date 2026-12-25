@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const WebSocket = require('ws');
+const { spawn } = require('node:child_process');
 const { createServer } = require('../src/server/index');
 const { LIMITS } = require('../src/shared/constants');
 const { getServerControlFrameByteLength, getServerFrameByteLength } = require('../src/server/websocket');
@@ -738,6 +739,75 @@ test('terminates WebSocket clients that never join within the timeout', async (t
   });
 
   assert.equal(await closed, 1006);
+});
+
+test('closes active WebSocket sessions gracefully on SIGTERM', async (t) => {
+	let serverOutput = '';
+	let serverError = '';
+	const entry = require.resolve('../src/server/index');
+	const child = spawn(process.execPath, ['-e', `require(${JSON.stringify(entry)}).startServer()`], {
+		env: { ...process.env, HOST: '127.0.0.1', PORT: '0' },
+		stdio: ['ignore', 'pipe', 'pipe']
+	});
+	child.stdout.setEncoding('utf8');
+	child.stderr.setEncoding('utf8');
+	child.stderr.on('data', (chunk) => { serverError += chunk; });
+	t.after(() => {
+		if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+	});
+
+	const port = await new Promise((resolve, reject) => {
+		const timeout = setTimeout(() => {
+			cleanup();
+			reject(new Error(`Server did not start. stdout=${serverOutput}; stderr=${serverError}`));
+		}, 5000);
+		const cleanup = () => {
+			clearTimeout(timeout);
+			child.stdout.off('data', onOutput);
+			child.off('error', onError);
+			child.off('exit', onExit);
+		};
+		const onOutput = (chunk) => {
+			serverOutput += chunk;
+			const match = /Nearbit disponível em http:\/\/localhost:(\d+)/u.exec(serverOutput);
+			if (match) {
+				cleanup();
+				resolve(Number(match[1]));
+			}
+		};
+		const onError = (error) => {
+			cleanup();
+			reject(error);
+		};
+		const onExit = (code, signal) => {
+			cleanup();
+			reject(new Error(`Server exited before starting (${code ?? signal}). stderr=${serverError}`));
+		};
+		child.stdout.on('data', onOutput);
+		child.once('error', onError);
+		child.once('exit', onExit);
+	});
+
+	const socket = await connect(`ws://127.0.0.1:${port}`);
+	t.after(() => socket.terminate());
+	socket.send(JSON.stringify({ type: 'join', username: 'Graceful' }));
+	await waitFor(socket, 'welcome');
+	const socketClosed = waitForSocketEvent(socket, 'close', 2500);
+	const processClosed = new Promise((resolve, reject) => {
+		const timeout = setTimeout(() => reject(new Error('Server did not finish shutdown within 2.5 seconds.')), 2500);
+		child.once('exit', (code, signal) => {
+			clearTimeout(timeout);
+			resolve({ code, signal });
+		});
+	});
+	const shutdownStartedAt = Date.now();
+	child.kill('SIGTERM');
+	const [[code, reason], exit] = await Promise.all([socketClosed, processClosed]);
+
+	assert.equal(code, 1001);
+	assert.equal(reason.toString(), 'Server shutting down');
+	assert.deepEqual(exit, { code: 0, signal: null });
+	assert.ok(Date.now() - shutdownStartedAt < 2500);
 });
 
 test('joining before the timeout keeps a WebSocket connection open', async (t) => {
