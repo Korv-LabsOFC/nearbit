@@ -20,6 +20,8 @@ class FakeElement {
 		this.value = '';
 		this.children = [];
 		this.dispatchedEvents = [];
+		this.attributes = new Map();
+		this.dispatchedLiveRegionStates = [];
 	}
 	addEventListener(type, listener) {
 		const listeners = this.listeners.get(type) || [];
@@ -33,8 +35,11 @@ class FakeElement {
 	}
 	dispatchEvent(event) {
 		this.dispatchedEvents.push(event);
+		this.dispatchedLiveRegionStates.push({ type: event.type, value: this.attributes.get('aria-live') });
 		return true;
 	}
+	setAttribute(name, value) { this.attributes.set(name, String(value)); }
+	getAttribute(name) { return this.attributes.get(name) ?? null; }
 	focus() {}
 	append(...children) { this.children.push(...children); }
 	replaceChildren(...children) { this.children = [...children]; }
@@ -680,4 +685,59 @@ test('times out a pending handshake so the user can retry joining', async (t) =>
 	assert.deepEqual([...timers.values()].map((timer) => timer.delay), [10_000]);
 	for (const listener of pageLifecycle.get('pagehide') || []) listener();
 	assert.equal(timers.size, 0, 'page teardown cancels the acknowledgement deadline');
+});
+
+test('initial room history is not announced by the live region', async (t) => {
+	const elements = new Map();
+	const document = {
+		querySelector(selector) {
+			if (!elements.has(selector)) elements.set(selector, new FakeElement());
+			return elements.get(selector);
+		},
+		createElement() { return new FakeElement(); }
+	};
+	const window = {
+		location: { protocol: 'http:', host: 'nearbit.test' },
+		setTimeout() { return 1; },
+		clearTimeout() {},
+		reload() {}
+	};
+	const previousGlobals = {
+		document: globalThis.document,
+		window: globalThis.window,
+		WebSocket: globalThis.WebSocket,
+		CustomEvent: globalThis.CustomEvent
+	};
+	globalThis.document = document;
+	globalThis.window = window;
+	globalThis.WebSocket = FakeWebSocket;
+	globalThis.CustomEvent = FakeCustomEvent;
+	FakeWebSocket.instances = [];
+	t.after(() => {
+		for (const [key, value] of Object.entries(previousGlobals)) {
+			if (value === undefined) delete globalThis[key];
+			else globalThis[key] = value;
+		}
+	});
+
+	await import('../public/js/app.js?aria-live-history-regression');
+	const messages = document.querySelector('#messages');
+	messages.setAttribute('aria-live', 'polite');
+	document.querySelector('#username').value = 'Ana';
+	document.querySelector('#join-form').dispatch('submit');
+	const socket = FakeWebSocket.instances[0];
+	socket.open();
+	socket.receive({ type: 'welcome', username: 'Ana' });
+	assert.equal(messages.getAttribute('aria-live'), 'off');
+
+	socket.receive({ type: 'message', sender: 'Bia', content: 'Histórico 1', timestamp: '2026-01-01T12:00:00.000Z' });
+	socket.receive({ type: 'message', sender: 'Caio', content: 'Histórico 2', timestamp: '2026-01-01T12:01:00.000Z' });
+	socket.receive({ type: 'system', content: 'Ana entrou na conversa.' });
+	assert.equal(messages.getAttribute('aria-live'), 'polite');
+	socket.receive({ type: 'message', sender: 'Bia', content: 'Mensagem nova', timestamp: '2026-01-01T12:02:00.000Z' });
+
+	const announcedStates = messages.dispatchedLiveRegionStates
+		.filter((event) => event.type === 'nearbit:chat-entry-added')
+		.map((event) => event.value);
+	assert.deepEqual(announcedStates, ['off', 'off', 'off', 'polite']);
 });

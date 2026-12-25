@@ -32,6 +32,7 @@ const typingExpiryTimers = new Map();
 const typingUsers = new Set();
 let socket;
 let joined = false;
+let initialHistoryPending = false;
 let hasJoinedBefore = false;
 let joinRetries = 0;
 let joinPending = false;
@@ -173,6 +174,8 @@ document.querySelector('#leave-button').addEventListener('click', () => {
 function handleEvent(event) {
 	if (event.type === 'welcome') {
 		if (joined) return;
+		initialHistoryPending = true;
+		messages.setAttribute('aria-live', 'off');
 		clearJoinAckTimer();
 			joined = true;
 			hasJoinedBefore = true;
@@ -191,7 +194,13 @@ function handleEvent(event) {
 		messageInput.focus();
 		return;
 	}
-	if (event.type === 'message' || event.type === 'system') addMessage(messages, event);
+	if (event.type === 'message' || event.type === 'system') {
+		addMessage(messages, event);
+		if (event.type === 'system' && initialHistoryPending) {
+			initialHistoryPending = false;
+			messages.setAttribute('aria-live', 'polite');
+		}
+	}
 	if (event.type === 'user_list') {
 		renderUsers(userList, event.users, username);
 		setUserCount([onlineCount], event.users.length);
@@ -247,6 +256,8 @@ function returnToJoinScreen() {
 	socket = undefined;
 	clearJoinAckTimer();
 	joined = false;
+	initialHistoryPending = false;
+	messages.setAttribute('aria-live', 'polite');
 	hasJoinedBefore = false;
 	joinPending = false;
 	joinRetries = 0;
