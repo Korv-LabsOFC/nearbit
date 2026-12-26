@@ -598,6 +598,37 @@ test('the message rate limit still allows 60 messages and rejects the next', asy
   assert.equal(socket.events.filter((event) => event.type === 'message').length, 60);
 });
 
+test('the message rate limit resets after its window', { timeout: 5000 }, async (t) => {
+  const url = await startTestServer(t);
+  const socket = await connect(url);
+  t.after(() => socket.terminate());
+
+  socket.send(JSON.stringify({ type: 'join', username: 'Ana' }));
+  await waitFor(socket, 'welcome');
+  for (let index = 0; index < 61; index += 1) {
+    socket.send(JSON.stringify({ type: 'message', content: `before-reset-${index}` }));
+  }
+
+  await waitForCount(socket, 'message', 60);
+  assert.match((await waitFor(socket, 'error')).message, /Muitos eventos/);
+
+  const resumedAt = Date.now() + LIMITS.rateWindowMs + 1;
+  t.mock.method(Date, 'now', () => resumedAt);
+  let resumedMessage;
+  try {
+    const messagePromise = waitForSocketEvent(socket, 'message');
+    socket.send(JSON.stringify({ type: 'message', content: 'after-reset' }));
+    const [raw] = await messagePromise;
+    resumedMessage = JSON.parse(raw.toString());
+  } finally {
+    t.mock.restoreAll();
+  }
+
+  assert.equal(resumedMessage.type, 'message');
+  assert.equal(resumedMessage.content, 'after-reset');
+  assert.equal(socket.events.filter((event) => event.type === 'error').length, 1);
+});
+
 test('rate-limit errors are sent once per quota during a burst', async (t) => {
   const url = await startTestServer(t);
   const socket = await connect(url);
