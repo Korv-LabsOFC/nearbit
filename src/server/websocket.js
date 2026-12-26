@@ -1,5 +1,6 @@
 const { WebSocketServer, WebSocket } = require('ws');
 const { isIP } = require('node:net');
+const { performance } = require('node:perf_hooks');
 const { DEFAULT_ROOM, LIMITS, MESSAGE_TYPES } = require('../shared/constants');
 const { createClientRegistry } = require('./clients');
 const { parseClientMessage, serialize } = require('./protocol');
@@ -93,7 +94,7 @@ function attachWebSocketServer(server, {
 		}, unjoinedClientTimeoutMs);
 		client.joinTimeout.unref();
 		client.isAlive = true;
-		const now = Date.now();
+		const now = performance.now();
 		client.rateBuckets = {
 			events: { windowStart: now, count: 0, rateLimitErrorSent: false },
 			messages: { windowStart: now, count: 0, rateLimitErrorSent: false }
@@ -122,7 +123,7 @@ function attachWebSocketServer(server, {
 }
 
 function isRateLimited(client, bucketName) {
-	const now = Date.now();
+	const now = performance.now();
 	const bucket = client.rateBuckets[bucketName];
 	if (now - bucket.windowStart >= LIMITS.rateWindowMs) {
 		bucket.windowStart = now;

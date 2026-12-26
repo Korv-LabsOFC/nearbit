@@ -4,6 +4,7 @@ const WebSocket = require('ws');
 const { spawn } = require('node:child_process');
 const net = require('node:net');
 const { randomBytes } = require('node:crypto');
+const { performance } = require('node:perf_hooks');
 const { createServer } = require('../src/server/index');
 const { LIMITS } = require('../src/shared/constants');
 const { getServerControlFrameByteLength, getServerFrameByteLength } = require('../src/server/websocket');
@@ -598,35 +599,44 @@ test('the message rate limit still allows 60 messages and rejects the next', asy
   assert.equal(socket.events.filter((event) => event.type === 'message').length, 60);
 });
 
-test('the message rate limit resets after its window', { timeout: 5000 }, async (t) => {
+test('the message rate limit uses monotonic time and resets after its window', { timeout: 5000 }, async (t) => {
   const url = await startTestServer(t);
-  const socket = await connect(url);
-  t.after(() => socket.terminate());
+  let monotonicNow = performance.now();
+  t.mock.method(performance, 'now', () => monotonicNow);
+  let socket;
 
-  socket.send(JSON.stringify({ type: 'join', username: 'Ana' }));
-  await waitFor(socket, 'welcome');
-  for (let index = 0; index < 61; index += 1) {
-    socket.send(JSON.stringify({ type: 'message', content: `before-reset-${index}` }));
-  }
-
-  await waitForCount(socket, 'message', 60);
-  assert.match((await waitFor(socket, 'error')).message, /Muitos eventos/);
-
-  const resumedAt = Date.now() + LIMITS.rateWindowMs + 1;
-  t.mock.method(Date, 'now', () => resumedAt);
-  let resumedMessage;
   try {
+    socket = await connect(url);
+    t.after(() => socket.terminate());
+
+    socket.send(JSON.stringify({ type: 'join', username: 'Ana' }));
+    await waitFor(socket, 'welcome');
+    for (let index = 0; index < 61; index += 1) {
+      socket.send(JSON.stringify({ type: 'message', content: `before-reset-${index}` }));
+    }
+
+    await waitForCount(socket, 'message', 60);
+    assert.match((await waitFor(socket, 'error')).message, /Muitos eventos/);
+
+    let wallClockNow = Date.now();
+    t.mock.method(Date, 'now', () => wallClockNow);
+    wallClockNow += LIMITS.rateWindowMs + 1;
+    const prematureMessage = waitForSocketEvent(socket, 'message', 200);
+    socket.send(JSON.stringify({ type: 'message', content: 'after-wall-clock-jump' }));
+    await assert.rejects(prematureMessage, /Timed out waiting for WebSocket message/);
+
+    monotonicNow += LIMITS.rateWindowMs + 1;
+    wallClockNow -= (LIMITS.rateWindowMs * 2) + 2;
     const messagePromise = waitForSocketEvent(socket, 'message');
     socket.send(JSON.stringify({ type: 'message', content: 'after-reset' }));
     const [raw] = await messagePromise;
-    resumedMessage = JSON.parse(raw.toString());
+    const resumedMessage = JSON.parse(raw.toString());
+    assert.equal(resumedMessage.type, 'message');
+    assert.equal(resumedMessage.content, 'after-reset');
+    assert.equal(socket.events.filter((event) => event.type === 'error').length, 1);
   } finally {
     t.mock.restoreAll();
   }
-
-  assert.equal(resumedMessage.type, 'message');
-  assert.equal(resumedMessage.content, 'after-reset');
-  assert.equal(socket.events.filter((event) => event.type === 'error').length, 1);
 });
 
 test('rate-limit errors are sent once per quota during a burst', async (t) => {
