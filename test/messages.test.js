@@ -18,7 +18,16 @@ class FakeContainer {
 	constructor() {
 		this.children = [];
 		this.events = [];
-		this.scrollTop = 0;
+		this._scrollTop = 0;
+		this.clientHeight = 100;
+	}
+
+	get scrollTop() {
+		return this._scrollTop;
+	}
+
+	set scrollTop(value) {
+		this._scrollTop = Math.min(Math.max(0, value), Math.max(0, this.scrollHeight - this.clientHeight));
 	}
 
 	append(element) {
@@ -47,7 +56,7 @@ class FakeContainer {
 	}
 
 	get scrollHeight() {
-		return this.children.length;
+		return this.children.length * 20;
 	}
 
 	dispatchEvent(event) {
@@ -62,6 +71,36 @@ class FakeCustomEvent {
 		this.detail = options.detail;
 	}
 }
+
+test('preserves history reading position and follows new entries only near the bottom', async (t) => {
+	const previousDocument = globalThis.document;
+	const previousCustomEvent = globalThis.CustomEvent;
+	globalThis.document = { createElement: (tagName) => new FakeElement(tagName) };
+	globalThis.CustomEvent = FakeCustomEvent;
+	t.after(() => {
+		if (previousDocument === undefined) delete globalThis.document;
+		else globalThis.document = previousDocument;
+		if (previousCustomEvent === undefined) delete globalThis.CustomEvent;
+		else globalThis.CustomEvent = previousCustomEvent;
+	});
+
+	const { addMessage } = await import('../public/js/messages.js?scroll-follow-regression');
+	const readingHistory = new FakeContainer();
+	for (let index = 0; index < 10; index += 1) {
+		addMessage(readingHistory, { type: 'system', content: `entry-${index}` });
+	}
+	readingHistory.scrollTop = 20;
+	addMessage(readingHistory, { type: 'system', content: 'new while reading history' });
+	assert.equal(readingHistory.scrollTop, 20, 'new entries do not move a reader far from the bottom');
+
+	const followingLatest = new FakeContainer();
+	for (let index = 0; index < 10; index += 1) {
+		addMessage(followingLatest, { type: 'system', content: `entry-${index}` });
+	}
+	followingLatest.scrollTop = 60;
+	addMessage(followingLatest, { type: 'system', content: 'new while near bottom' });
+	assert.equal(followingLatest.scrollTop, followingLatest.scrollHeight - followingLatest.clientHeight);
+});
 
 test('bounds rendered chat entries while retaining the newest messages', async (t) => {
 	const previousDocument = globalThis.document;
@@ -84,6 +123,6 @@ test('bounds rendered chat entries while retaining the newest messages', async (
 	assert.equal(container.childElementCount, 200);
 	assert.equal(container.firstElementChild.textContent, 'entry-50');
 	assert.equal(container.lastElementChild.textContent, 'entry-249');
-	assert.equal(container.scrollTop, container.scrollHeight);
+	assert.equal(container.scrollTop, container.scrollHeight - container.clientHeight);
 	assert.equal(container.events.length, 250);
 });
