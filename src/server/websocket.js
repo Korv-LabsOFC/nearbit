@@ -83,7 +83,8 @@ function attachWebSocketServer(server, {
 
 	websocketServer.on('connection', (socket) => {
 		if (registry.size >= LIMITS.clients) {
-			socket.close(1013, 'Server is full');
+			// Rejected peers may ignore the close frame and otherwise linger until ws times out.
+			socket.terminate();
 			return;
 		}
 		const client = registry.addClient(socket, null);

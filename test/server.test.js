@@ -2,6 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const WebSocket = require('ws');
 const { spawn } = require('node:child_process');
+const net = require('node:net');
+const { randomBytes } = require('node:crypto');
 const { createServer } = require('../src/server/index');
 const { LIMITS } = require('../src/shared/constants');
 const { getServerControlFrameByteLength, getServerFrameByteLength } = require('../src/server/websocket');
@@ -34,6 +36,57 @@ function connect(url, options = {}) {
     socket.on('message', (raw) => socket.events.push(JSON.parse(raw.toString())));
     socket.once('open', () => resolve(socket));
     socket.once('error', reject);
+  });
+}
+
+function connectUnresponsiveWebSocket(url) {
+  return new Promise((resolve, reject) => {
+    const address = new URL(url);
+    const socket = net.createConnection({ host: address.hostname, port: Number(address.port) });
+    const closePromise = new Promise((resolveClose) => socket.once('close', resolveClose));
+    let response = '';
+    let settled = false;
+    const timeout = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      reject(new Error('Timed out waiting for a WebSocket upgrade.'));
+    }, 2000);
+    socket.on('error', (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      reject(error);
+    });
+    socket.on('data', function onData(chunk) {
+      response += chunk.toString('latin1');
+      const headerEnd = response.indexOf('\r\n\r\n');
+      if (headerEnd === -1) return;
+      socket.removeListener('data', onData);
+      clearTimeout(timeout);
+      settled = true;
+      const statusLine = response.slice(0, response.indexOf('\r\n'));
+      if (!/^HTTP\/1\.1 101\b/u.test(statusLine)) {
+        socket.destroy();
+        reject(new Error(`Unexpected WebSocket upgrade response: ${statusLine}`));
+        return;
+      }
+      resolve({ socket, closePromise });
+    });
+    socket.once('connect', () => {
+      const key = randomBytes(16).toString('base64');
+      socket.write([
+        'GET / HTTP/1.1',
+        `Host: ${address.host}`,
+        'Upgrade: websocket',
+        'Connection: Upgrade',
+        `Sec-WebSocket-Key: ${key}`,
+        'Sec-WebSocket-Version: 13',
+        `Origin: http://${address.host}`,
+        '',
+        ''
+      ].join('\r\n'));
+    });
   });
 }
 
@@ -72,6 +125,14 @@ async function waitForCount(socket, type, count, timeoutMs = 5000) {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   throw new Error(`Timed out waiting for ${count} ${type} events; got ${JSON.stringify(socket.events)}`);
+}
+
+async function waitForWebSocketClientCount(websocketServer, count, timeoutMs = 2000) {
+  const deadline = Date.now() + timeoutMs;
+  while (websocketServer.clients.size !== count && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.equal(websocketServer.clients.size, count, 'WebSocket server client count should settle');
 }
 
 function waitForSocketEvent(socket, eventName, timeoutMs = 2000) {
@@ -380,6 +441,35 @@ test('join flow: welcome, duplicate name rejected, broadcast only to joined', as
   await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(lurker.events.filter((e) => e.type === 'message').length, 0);
   assert.equal(lurker.events.filter((e) => e.type === 'user_list').length, 0);
+});
+
+test('terminates over-limit WebSocket peers that do not answer the close frame', async (t) => {
+  const { server, websocketServer } = createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  let unresponsiveSocket;
+  t.after(async () => {
+    unresponsiveSocket?.destroy();
+    for (const client of websocketServer.clients) client.terminate();
+    websocketServer.close();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  const url = `ws://127.0.0.1:${server.address().port}`;
+  const admitted = await Promise.all(Array.from({ length: LIMITS.clients }, () => connect(url)));
+  assert.equal(admitted.length, LIMITS.clients);
+  await waitForWebSocketClientCount(websocketServer, LIMITS.clients);
+
+  const rejected = await connectUnresponsiveWebSocket(url);
+  unresponsiveSocket = rejected.socket;
+  let closeTimeout;
+  const closedPromptly = await Promise.race([
+    rejected.closePromise.then(() => true),
+    new Promise((resolve) => { closeTimeout = setTimeout(() => resolve(false), 1000); })
+  ]);
+  clearTimeout(closeTimeout);
+
+  assert.equal(closedPromptly, true, 'the server should not wait for an over-limit peer to complete the close handshake');
+  await waitForWebSocketClientCount(websocketServer, LIMITS.clients);
 });
 
 test('terminates a slow client when its outbound buffer reaches the cap', async (t) => {
