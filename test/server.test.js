@@ -417,6 +417,19 @@ test('does not treat proxy CIDR notation as a trusted IP address', async (t) => 
   assert.equal(statusCode, 403);
 });
 
+test('rejects non-object JSON events and keeps the socket usable', async (t) => {
+  const url = await startTestServer(t);
+  const socket = await connect(url);
+  t.after(() => socket.terminate());
+
+  for (const payload of ['null', '[]', '"text"', '42']) socket.send(payload);
+  const errors = await waitForCount(socket, 'error', 4);
+  assert.deepEqual(errors.map((event) => event.message), Array(4).fill('O payload precisa ser um objeto JSON.'));
+
+  socket.send(JSON.stringify({ type: 'join', username: 'Ana' }));
+  assert.equal((await waitFor(socket, 'welcome')).username, 'Ana');
+});
+
 test('join flow: welcome, duplicate name rejected, broadcast only to joined', async (t) => {
   const url = await startTestServer(t);
   const ana = await connect(url);
