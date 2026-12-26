@@ -297,6 +297,33 @@ test('heartbeat pings use the shared buffer cap and continue for healthy clients
   assert.equal(healthy.readyState, WebSocket.OPEN);
 });
 
+test('heartbeat terminates unresponsive peers and keeps healthy clients connected', { timeout: 3000 }, async (t) => {
+  const { url, websocketServer } = await startTestServerWithHandle(t, {
+    heartbeatIntervalMs: 100,
+    unjoinedClientTimeoutMs: 5000
+  });
+  const healthy = await connect(url);
+  t.after(() => healthy.terminate());
+  const [healthyServerSocket] = websocketServer.clients;
+  const healthyPing = waitForSocketEvent(healthy, 'ping', 1000);
+  const healthyPong = waitForSocketEvent(healthyServerSocket, 'pong', 1000);
+  const { socket: unresponsive, closePromise } = await connectUnresponsiveWebSocket(url);
+  t.after(() => unresponsive.destroy());
+
+  let closeTimeout;
+  try {
+    const timeout = new Promise((_, reject) => {
+      closeTimeout = setTimeout(() => reject(new Error('Heartbeat did not terminate the unresponsive peer.')), 1000);
+    });
+    await Promise.all([healthyPing, healthyPong, Promise.race([closePromise, timeout])]);
+  } finally {
+    clearTimeout(closeTimeout);
+  }
+
+  await waitForWebSocketClientCount(websocketServer, 1);
+  assert.equal(healthy.readyState, WebSocket.OPEN);
+});
+
 test('rejects WebSocket handshakes from a different host', async (t) => {
   const url = await startTestServer(t);
   const statusCode = await rejectedHandshakeStatus(url, { Origin: 'http://attacker.example' });
