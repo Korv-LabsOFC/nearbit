@@ -40,14 +40,70 @@ if (messages && usernameInput && soundToggle && notificationToggle && alertStatu
     return saved;
   }
 
+  let savedSoundResumePending = preferences.sounds;
+  function removeSavedSoundResumeListeners() {
+    document.removeEventListener('click', resumeSavedSoundOnGesture);
+    document.removeEventListener('keydown', resumeSavedSoundOnGesture);
+  }
+
+  function cancelSavedSoundResume() {
+    if (!savedSoundResumePending) return;
+    savedSoundResumePending = false;
+    removeSavedSoundResumeListeners();
+  }
+
+  let soundContextSync = null;
+  function reconcileSoundContext() {
+    if (soundContextSync) return soundContextSync;
+    soundContextSync = (async () => {
+      while (true) {
+        const soundsEnabled = preferences.sounds;
+        const synchronized = soundsEnabled
+          ? await enableIncomingMessageSound(window.AudioContext || window.webkitAudioContext)
+          : await suspendIncomingMessageSound();
+        if (soundsEnabled === preferences.sounds) return synchronized;
+      }
+    })().finally(() => {
+      soundContextSync = null;
+    });
+    return soundContextSync;
+  }
+
+  function isSoundToggleInteraction(event) {
+    const label = soundToggle.closest?.('label');
+    return event.composedPath?.().includes(soundToggle)
+      || event.target === soundToggle
+      || Boolean(label?.contains(event.target));
+  }
+
+  async function resumeSavedSoundOnGesture(event) {
+    if (!savedSoundResumePending || event?.isTrusted !== true || isSoundToggleInteraction(event)) return;
+    savedSoundResumePending = false;
+    removeSavedSoundResumeListeners();
+
+    const enabled = await reconcileSoundContext();
+    if (!preferences.sounds) return;
+    if (!enabled) {
+      soundToggle.checked = false;
+      preferences.sounds = false;
+      persistStatus('Não foi possível retomar o som neste navegador.');
+    }
+  }
+
+  if (savedSoundResumePending) {
+    document.addEventListener('click', resumeSavedSoundOnGesture);
+    document.addEventListener('keydown', resumeSavedSoundOnGesture);
+  }
+
   if (!secureContext) showStatus(insecureContextStatus);
 
   soundToggle.addEventListener('change', async () => {
     if (!soundToggle.checked) {
+      cancelSavedSoundResume();
       soundToggle.disabled = true;
       preferences.sounds = false;
       const preferenceSaved = persistStatus('Som desativado.');
-      const suspended = await suspendIncomingMessageSound();
+      const suspended = await reconcileSoundContext();
       soundToggle.disabled = false;
       if (!suspended) {
         showStatus(`Som desativado, mas o navegador não conseguiu suspender o áudio.${preferenceSaved ? '' : ' A preferência vale apenas até esta página ser fechada.'}`);
@@ -56,7 +112,8 @@ if (messages && usernameInput && soundToggle && notificationToggle && alertStatu
     }
 
     soundToggle.disabled = true;
-    const enabled = await enableIncomingMessageSound(window.AudioContext || window.webkitAudioContext);
+    preferences.sounds = true;
+    const enabled = await reconcileSoundContext();
     soundToggle.disabled = false;
     if (!enabled) {
       soundToggle.checked = false;
@@ -65,7 +122,6 @@ if (messages && usernameInput && soundToggle && notificationToggle && alertStatu
       return;
     }
 
-    preferences.sounds = true;
     persistStatus('Som ativado.');
   });
 
