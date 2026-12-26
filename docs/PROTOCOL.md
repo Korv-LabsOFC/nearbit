@@ -34,7 +34,9 @@ Ping:
 { "type": "ping" }
 ```
 
-O nome é obrigatório, recebe `trim`, tem limite de 24 caracteres percebidos (clusters de grafemas), não pode repetir outro nome ativo sem diferenciar maiúsculas de minúsculas e rejeita controles ASCII/C1 e controles invisíveis U+00AD, U+061C, U+200B–U+200F, U+202A–U+202E, U+2060, U+2066–U+2069 e U+FEFF. O conteúdo tem limite de 500 caracteres percebidos. JSON inválido, eventos desconhecidos e payloads inválidos geram `error`.
+O nome é obrigatório, recebe `trim`, tem limite de 24 caracteres percebidos (clusters de grafemas), não pode repetir outro nome ativo sem diferenciar maiúsculas de minúsculas e rejeita controles ASCII/C1 e controles invisíveis U+00AD, U+061C, U+200B–U+200F, U+202A–U+202E, U+2060, U+2066–U+2069 e U+FEFF. O conteúdo tem limite de 500 caracteres percebidos. JSON inválido, eventos desconhecidos e payloads inválidos dentro do limite de transporte geram `error`.
+
+Cada payload JSON de entrada tem limite de 16 KiB UTF-8. A interface verifica o tamanho do JSON serializado das mensagens antes de enviá-las; se ultrapassar o limite, mantém o texto no campo e mostra um aviso, evitando que o WebSocket encerre a conexão.
 
 O nome da sala é normalizado para NFC e recebe `trim`; aceita até 24 grafemas e letras, números, espaços, ponto, hífen e sublinhado. A comparação não diferencia maiúsculas de minúsculas. Salas são abertas, não privadas: qualquer pessoa na rede que conheça o nome pode entrar. Os usernames continuam únicos no servidor inteiro.
 

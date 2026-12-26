@@ -126,3 +126,23 @@ test('bounds rendered chat entries while retaining the newest messages', async (
 	assert.equal(container.scrollTop, container.scrollHeight - container.clientHeight);
 	assert.equal(container.events.length, 250);
 });
+
+test('local system notices can render without signaling a server chat entry', async (t) => {
+	const previousDocument = globalThis.document;
+	const previousCustomEvent = globalThis.CustomEvent;
+	globalThis.document = { createElement: (tagName) => new FakeElement(tagName) };
+	globalThis.CustomEvent = FakeCustomEvent;
+	t.after(() => {
+		if (previousDocument === undefined) delete globalThis.document;
+		else globalThis.document = previousDocument;
+		if (previousCustomEvent === undefined) delete globalThis.CustomEvent;
+		else globalThis.CustomEvent = previousCustomEvent;
+	});
+
+	const { addMessage } = await import('../public/js/messages.js?local-notice-event-regression');
+	const container = new FakeContainer();
+	addMessage(container, { type: 'system', content: 'Local notice' }, { emitChatEntryEvent: false });
+
+	assert.equal(container.lastElementChild.textContent, 'Local notice');
+	assert.equal(container.events.length, 0);
+});

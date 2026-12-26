@@ -6,6 +6,7 @@ import { setConnectionStatus, setTyping, setUserCount } from './ui.js';
 import { updateTypingUsers } from './typing.mjs';
 
 const JOIN_ACK_TIMEOUT_MS = 10_000;
+const textEncoder = new TextEncoder();
 
 const joinScreen = document.querySelector('#join-screen');
 const chatScreen = document.querySelector('#chat-screen');
@@ -151,8 +152,18 @@ messageForm.addEventListener('submit', (event) => {
 	event.preventDefault();
 	const content = messageInput.value.trim();
 	if (!content) return;
-	if (!joined || !socket.send({ type: 'message', content })) {
-		addMessage(messages, { type: 'system', content: 'Sem conexão com a sala. Sua mensagem não foi enviada.' });
+	const payload = { type: 'message', content };
+	const maxPayloadBytes = Number(messageInput.dataset.maxPayloadBytes);
+	if (joined && Number.isSafeInteger(maxPayloadBytes) && maxPayloadBytes > 0
+		&& textEncoder.encode(JSON.stringify(payload)).byteLength > maxPayloadBytes) {
+		addMessage(messages, {
+			type: 'system',
+			content: 'A mensagem excede o tamanho máximo permitido e não foi enviada. Reduza o texto e tente novamente.'
+		}, { emitChatEntryEvent: false });
+		return;
+	}
+	if (!joined || !socket.send(payload)) {
+		addMessage(messages, { type: 'system', content: 'Sem conexão com a sala. Sua mensagem não foi enviada.' }, { emitChatEntryEvent: false });
 			return;
 		}
 		messageInput.value = '';
