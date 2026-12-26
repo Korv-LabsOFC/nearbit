@@ -13,6 +13,27 @@ function memoryStorage(initialValue) {
   };
 }
 
+function createFakeDocument(controls) {
+  const listeners = new Map();
+  return {
+    hidden: false,
+    querySelector: (selector) => controls.get(selector),
+    addEventListener(type, listener) {
+      const handlers = listeners.get(type) ?? new Set();
+      handlers.add(listener);
+      listeners.set(type, handlers);
+    },
+    removeEventListener(type, listener) {
+      listeners.get(type)?.delete(listener);
+    },
+    async dispatch(type, event = {}) {
+      for (const listener of [...(listeners.get(type) ?? [])]) {
+        await listener({ type, isTrusted: true, ...event });
+      }
+    }
+  };
+}
+
 test('alert preferences default to disabled and persist only boolean values', async () => {
   const { loadPreferences, savePreferences } = await loadPreferencesTools();
   const storage = memoryStorage();
@@ -83,11 +104,19 @@ test('incoming message sound can suspend and resume one context around a short t
       this.starts = [];
       this.stops = [];
       this.failSuspend = false;
+      this.failResume = false;
+      this.resumeGate = null;
+      this.suspendGate = null;
       contexts.push(this);
     }
-    async resume() { this.state = 'running'; }
+    async resume() {
+      if (this.failResume) throw new Error('resume unavailable');
+      if (this.resumeGate) await this.resumeGate;
+      this.state = 'running';
+    }
     async suspend() {
       if (this.failSuspend) throw new Error('suspend unavailable');
+      if (this.suspendGate) await this.suspendGate;
       this.state = 'suspended';
     }
     createOscillator() {
@@ -106,18 +135,6 @@ test('incoming message sound can suspend and resume one context around a short t
     }
   }
 
-  assert.equal(playIncomingMessageSound(), false);
-  assert.equal(await enableIncomingMessageSound(FakeAudioContext), true);
-  assert.equal(playIncomingMessageSound(), true);
-  assert.deepEqual(contexts[0].starts, [2]);
-  assert.deepEqual(contexts[0].stops, [2.19]);
-  assert.equal(await suspendIncomingMessageSound(), true);
-  assert.equal(contexts[0].state, 'suspended');
-  assert.equal(playIncomingMessageSound(), false);
-  assert.equal(await enableIncomingMessageSound(FakeAudioContext), true);
-  assert.equal(contexts.length, 1, 'resuming reuses the existing context');
-  assert.equal(await enableIncomingMessageSound(undefined), false);
-
   class FakeControl {
     constructor() {
       this.listeners = new Map();
@@ -130,13 +147,17 @@ test('incoming message sound can suspend and resume one context around a short t
   }
   const controls = new Map(['#messages', '#username', '#sound-toggle', '#notification-toggle', '#alert-status']
     .map((selector) => [selector, new FakeControl()]));
-  const storage = memoryStorage();
+  const soundLabelText = {};
+  const soundLabel = { contains: (target) => target === soundLabelText };
+  controls.get('#sound-toggle').closest = (selector) => selector === 'label' ? soundLabel : null;
+  const storage = memoryStorage(JSON.stringify({ sounds: true, notifications: false }));
+  const fakeDocument = createFakeDocument(controls);
   const previousGlobals = new Map(['document', 'window', 'localStorage']
     .map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   Object.defineProperty(globalThis, 'document', {
     configurable: true,
     writable: true,
-    value: { hidden: false, querySelector: (selector) => controls.get(selector) }
+    value: fakeDocument
   });
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
@@ -154,9 +175,27 @@ test('incoming message sound can suspend and resume one context around a short t
   await import('../public/js/alerts.js?suspend-toggle-regression');
   const soundToggle = controls.get('#sound-toggle');
   controls.get('#username').value = 'Ana';
-  soundToggle.checked = true;
-  await soundToggle.dispatch('change');
-  assert.equal(contexts[0].state, 'running');
+  assert.equal(soundToggle.checked, true, 'the saved sound preference is restored in the UI');
+  assert.equal(contexts.length, 0, 'loading a saved preference does not autoplay audio');
+  assert.equal(playIncomingMessageSound(), false);
+  await fakeDocument.dispatch('click', { isTrusted: false, target: controls.get('#messages') });
+  assert.equal(contexts.length, 0, 'synthetic events do not consume the user-gesture activation');
+  await fakeDocument.dispatch('click', { target: soundToggle });
+  assert.equal(contexts.length, 0, 'interacting with the sound toggle itself does not resume sound');
+  await fakeDocument.dispatch('click', { target: soundLabelText });
+  assert.equal(contexts.length, 0, 'clicking the sound label text does not consume the gesture');
+  await fakeDocument.dispatch('click', { target: controls.get('#messages') });
+  assert.equal(contexts[0].state, 'running', 'the saved sound resumes on the first trusted page interaction');
+  assert.equal(playIncomingMessageSound(), true);
+  assert.deepEqual(contexts[0].starts, [2]);
+  assert.deepEqual(contexts[0].stops, [2.19]);
+  assert.equal(await suspendIncomingMessageSound(), true);
+  assert.equal(contexts[0].state, 'suspended');
+  assert.equal(playIncomingMessageSound(), false);
+  assert.equal(await enableIncomingMessageSound(FakeAudioContext), true);
+  assert.equal(contexts.length, 1, 'resuming reuses the existing context');
+  assert.equal(await enableIncomingMessageSound(undefined), false);
+
   soundToggle.checked = false;
   await soundToggle.dispatch('change');
   assert.equal(contexts[0].state, 'suspended');
@@ -179,4 +218,53 @@ test('incoming message sound can suspend and resume one context around a short t
     detail: { type: 'message', sender: 'Bia', content: 'Nova mensagem' }
   });
   assert.deepEqual(contexts[0].starts, [2], 'disabled sounds remain silent even if the browser did not suspend');
+
+  contexts[0].failSuspend = false;
+  contexts[0].state = 'suspended';
+  let releaseResume;
+  let releaseSuspend;
+  contexts[0].resumeGate = new Promise((resolve) => { releaseResume = resolve; });
+  contexts[0].suspendGate = new Promise((resolve) => { releaseSuspend = resolve; });
+  const raceControls = new Map(['#messages', '#username', '#sound-toggle', '#notification-toggle', '#alert-status']
+    .map((selector) => [selector, new FakeControl()]));
+  const raceStorage = memoryStorage(JSON.stringify({ sounds: true, notifications: false }));
+  const raceDocument = createFakeDocument(raceControls);
+  Object.defineProperty(globalThis, 'document', { configurable: true, writable: true, value: raceDocument });
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, writable: true, value: raceStorage });
+  await import('../public/js/alerts.js?saved-sound-resume-disable-race-regression');
+  const raceSoundToggle = raceControls.get('#sound-toggle');
+  const pendingResume = raceDocument.dispatch('click', { target: raceControls.get('#messages') });
+  raceSoundToggle.checked = false;
+  const pendingDisable = raceSoundToggle.dispatch('change');
+  assert.equal(raceSoundToggle.disabled, true);
+  releaseResume();
+  await new Promise(setImmediate);
+  assert.equal(raceSoundToggle.disabled, true, 'the toggle stays disabled through the compensating suspension');
+  releaseSuspend();
+  await Promise.all([pendingResume, pendingDisable]);
+  assert.equal(raceSoundToggle.checked, false, 'an in-flight resume cannot re-enable a disabled sound preference');
+  assert.equal(contexts[0].state, 'suspended', 'the in-flight resume is suspended again after it settles');
+  assert.deepEqual(JSON.parse(raceStorage.getItem()), { sounds: false, notifications: false });
+
+  contexts[0].resumeGate = null;
+  contexts[0].suspendGate = null;
+  raceSoundToggle.checked = true;
+  await raceSoundToggle.dispatch('change');
+  assert.equal(contexts[0].state, 'running', 'sound can be re-enabled after the pending disable settles');
+
+  contexts[0].state = 'suspended';
+  contexts[0].failResume = true;
+  const failedControls = new Map(['#messages', '#username', '#sound-toggle', '#notification-toggle', '#alert-status']
+    .map((selector) => [selector, new FakeControl()]));
+  const failedStorage = memoryStorage(JSON.stringify({ sounds: true, notifications: false }));
+  const failedDocument = createFakeDocument(failedControls);
+  Object.defineProperty(globalThis, 'document', { configurable: true, writable: true, value: failedDocument });
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, writable: true, value: failedStorage });
+  await import('../public/js/alerts.js?saved-sound-resume-failure-regression');
+  const failedSoundToggle = failedControls.get('#sound-toggle');
+  assert.equal(failedSoundToggle.checked, true);
+  await failedDocument.dispatch('keydown', { target: failedControls.get('#messages') });
+  assert.equal(failedSoundToggle.checked, false, 'failed resume clears the active preference');
+  assert.deepEqual(JSON.parse(failedStorage.getItem()), { sounds: false, notifications: false });
+  assert.match(failedControls.get('#alert-status').textContent, /Não foi possível retomar o som/);
 });
