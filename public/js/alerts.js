@@ -5,7 +5,7 @@ import {
   shouldAlertForMessage,
   shouldShowBrowserNotification
 } from './preferences.mjs';
-import { enableIncomingMessageSound, playIncomingMessageSound } from './sound.mjs';
+import { enableIncomingMessageSound, playIncomingMessageSound, suspendIncomingMessageSound } from './sound.mjs';
 
 const messages = document.querySelector('#messages');
 const usernameInput = document.querySelector('#username');
@@ -33,17 +33,25 @@ if (messages && usernameInput && soundToggle && notificationToggle && alertStatu
   }
 
   function persistStatus(message) {
-    showStatus(savePreferences(preferences)
+    const saved = savePreferences(preferences);
+    showStatus(saved
       ? message
       : `${message} A preferência vale apenas até esta página ser fechada.`);
+    return saved;
   }
 
   if (!secureContext) showStatus(insecureContextStatus);
 
   soundToggle.addEventListener('change', async () => {
     if (!soundToggle.checked) {
+      soundToggle.disabled = true;
       preferences.sounds = false;
-      persistStatus('Som desativado.');
+      const preferenceSaved = persistStatus('Som desativado.');
+      const suspended = await suspendIncomingMessageSound();
+      soundToggle.disabled = false;
+      if (!suspended) {
+        showStatus(`Som desativado, mas o navegador não conseguiu suspender o áudio.${preferenceSaved ? '' : ' A preferência vale apenas até esta página ser fechada.'}`);
+      }
       return;
     }
 

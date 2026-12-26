@@ -12,6 +12,18 @@ export async function enableIncomingMessageSound(AudioContextConstructor) {
   }
 }
 
+export async function suspendIncomingMessageSound() {
+  if (!audioContext || audioContext.state === 'suspended' || audioContext.state === 'closed') return true;
+  if (typeof audioContext.suspend !== 'function') return false;
+
+  try {
+    await audioContext.suspend();
+    return audioContext.state === 'suspended';
+  } catch {
+    return false;
+  }
+}
+
 export function playIncomingMessageSound() {
   if (!audioContext || audioContext.state !== 'running') return false;
 
