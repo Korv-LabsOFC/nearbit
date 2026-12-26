@@ -1,6 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseHost, parsePort } = require('../src/shared/constants');
+const fs = require('node:fs');
+const path = require('node:path');
+const { LIMITS, parseHost, parsePort } = require('../src/shared/constants');
 
 test('uses the default port when PORT is missing or blank', () => {
   assert.equal(parsePort(undefined), 5050);
@@ -31,4 +33,13 @@ test('falls back to the default for invalid or out-of-range ports', () => {
   assert.equal(parsePort('not-a-port'), 5050);
   assert.equal(parsePort('-1'), 5050);
   assert.equal(parsePort('65536'), 5050);
+});
+
+test('exposes the server WebSocket payload limit to the browser message form', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
+  const messageInput = /<input\b[^>]*\bid="message-input"[^>]*>/u.exec(html)?.[0];
+  assert.ok(messageInput, 'message input exists in the page');
+  const payloadLimit = /data-max-payload-bytes="(\d+)"/u.exec(messageInput);
+  assert.ok(payloadLimit, 'message input exposes its byte limit');
+  assert.equal(Number(payloadLimit[1]), LIMITS.payloadBytes);
 });

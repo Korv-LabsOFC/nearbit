@@ -185,10 +185,51 @@ test('a rejected join can be retried without duplicate or stale sockets', async 
 		assert.deepEqual(secondSocket.sent.map(JSON.parse), [{ type: 'join', username: 'Café', room: 'Projeto A' }]);
 		secondSocket.receive({ type: 'welcome', username: 'Café', room: 'Projeto A' });
 		assert.equal(roomTitle.textContent, '#Projeto A');
-	secondSocket.receive({ type: 'user_list', users: ['Café', 'Bia'] });
-	assert.equal(userList.children[0].textContent, 'Café (você)');
-	assert.equal(userList.children[1].textContent, 'Bia');
-	const { shouldAlertForMessage } = await import('../public/js/preferences.mjs');
+		secondSocket.receive({ type: 'user_list', users: ['Café', 'Bia'] });
+		assert.equal(userList.children[0].textContent, 'Café (você)');
+		assert.equal(userList.children[1].textContent, 'Bia');
+		const messageInput = document.querySelector('#message-input');
+		messageInput.dataset = { maxGraphemes: '500', maxPayloadBytes: '16384' };
+		const messageForm = document.querySelector('#message-form');
+		const messages = document.querySelector('#messages');
+		const chatEntryCountBeforeOversize = messages.dispatchedEvents
+			.filter((event) => event.type === 'nearbit:chat-entry-added').length;
+		const longSingleGrapheme = 'a' + '\u0301'.repeat(9000);
+		messageInput.value = longSingleGrapheme;
+		messageInput.dispatch('input');
+		assert.equal(messageInput.value, longSingleGrapheme, 'the grapheme limit alone allows this single cluster');
+		const sentBeforeOversize = secondSocket.sent.length;
+		messageForm.dispatch('submit');
+		assert.equal(secondSocket.sent.length, sentBeforeOversize, 'oversize content is rejected before WebSocket send');
+		assert.equal(secondSocket.readyState, FakeWebSocket.OPEN, 'rejection keeps the connection open');
+		assert.equal(messageInput.value, longSingleGrapheme, 'the rejected message remains available to edit');
+		assert.match(messages.children.at(-1).textContent, /excede o tamanho máximo/);
+		assert.equal(messages.dispatchedEvents.filter((event) => event.type === 'nearbit:chat-entry-added').length,
+			chatEntryCountBeforeOversize, 'a local warning must not mark initial server history as complete');
+		const exactLimitBase = '😀' + 'a'.repeat(499);
+		const emptyJsonBytes = new TextEncoder().encode(JSON.stringify({ type: 'message', content: '' })).byteLength;
+		const baseContentBytes = new TextEncoder().encode(exactLimitBase).byteLength;
+		const combiningMarkCount = (16384 - emptyJsonBytes - baseContentBytes) / 2;
+		assert.ok(Number.isInteger(combiningMarkCount));
+		const exactLimitContent = '😀' + '\u0301'.repeat(combiningMarkCount) + 'a'.repeat(499);
+		const exactLimitPayload = { type: 'message', content: exactLimitContent };
+		assert.equal(globalThis.NearbitText.countGraphemes(exactLimitContent), 500);
+		assert.equal(new TextEncoder().encode(JSON.stringify(exactLimitPayload)).byteLength, 16384);
+		messageInput.value = exactLimitContent;
+		messageInput.dispatch('input');
+		const sentBeforeExactLimit = secondSocket.sent.length;
+		messageForm.dispatch('submit');
+		assert.ok(secondSocket.sent.slice(sentBeforeExactLimit).map(JSON.parse)
+			.some((event) => event.type === 'message' && event.content === exactLimitContent), 'an exact-size Unicode payload is accepted');
+		assert.equal(messageInput.value, '', 'the exact-limit message is cleared after sending');
+		messageInput.value = 'Olá 🌿';
+		messageInput.dispatch('input');
+		const sentBeforeValidMessage = secondSocket.sent.length;
+		messageForm.dispatch('submit');
+		assert.ok(secondSocket.sent.slice(sentBeforeValidMessage).map(JSON.parse)
+			.some((event) => event.type === 'message' && event.content === 'Olá 🌿'));
+		assert.equal(messageInput.value, '', 'a message inside both limits is sent normally');
+		const { shouldAlertForMessage } = await import('../public/js/preferences.mjs');
 	assert.equal(shouldAlertForMessage({ ready: true, isOwnMessage: 'Café' === usernameInput.value.trim() }), false);
 	assert.equal(shouldAlertForMessage({ ready: true, isOwnMessage: 'Bia' === usernameInput.value.trim() }), true);
 	submitJoin();
