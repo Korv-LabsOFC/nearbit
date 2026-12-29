@@ -21,7 +21,7 @@
 
 ## v0.3
 
-* [x] Salas independentes
+* [x] Salas independentes abertas (`geral` como padrão)
 * Transferência de arquivos e imagens
 * Descoberta automática de servidores na LAN
 
