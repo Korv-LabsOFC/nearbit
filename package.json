@@ -7,7 +7,7 @@
 	"scripts": {
 		"start": "node src/server/index.js",
 		"dev": "node --watch src/server/index.js",
-		"test": "node --test"
+		"test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test"
 	},
 	"dependencies": {
 		"express": "^5.3.0",
