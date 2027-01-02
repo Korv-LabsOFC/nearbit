@@ -37,7 +37,7 @@ class FakeWebSocket {
 	}
 	close() {
 		this.readyState = FakeWebSocket.CLOSED;
-		this.emit('close');
+		if (!this.suppressCloseEvent) this.emit('close');
 	}
 }
 
@@ -123,4 +123,103 @@ test('enforces a strict UTF-8 byte cap per socket and resumes after drain', asyn
 	assert.equal(busyClient.send({ type: 'message', content: 'after drain' }), true);
 	assert.equal(busyTransport.sent.at(-1), JSON.stringify({ type: 'message', content: 'after drain' }));
 	assert.equal(timers.size, 0);
+});
+
+test('clears the handshake timeout on open and reconnects once after a disconnect', async (t) => {
+	let nextTimer = 1;
+	const timers = new Map();
+	const window = {
+		location: { protocol: 'http:', host: 'nearbit.test' },
+		setTimeout(callback, delay) {
+			const id = nextTimer++;
+			timers.set(id, { callback, delay });
+			return id;
+		},
+		clearTimeout(id) { timers.delete(id); }
+	};
+	const previousGlobals = {
+		window: globalThis.window,
+		WebSocket: globalThis.WebSocket
+	};
+	globalThis.window = window;
+	globalThis.WebSocket = FakeWebSocket;
+	FakeWebSocket.instances = [];
+	t.after(() => {
+		for (const [key, value] of Object.entries(previousGlobals)) {
+			if (value === undefined) delete globalThis[key];
+			else globalThis[key] = value;
+		}
+	});
+
+	const { createSocket } = await import('../public/js/socket.js?socket-lifecycle-reconnect');
+	const statuses = [];
+	const client = createSocket({ onEvent() {}, onStatus: (status) => statuses.push(status) });
+	client.connect();
+	const firstTransport = FakeWebSocket.instances[0];
+	assert.deepEqual([...timers.values()].map((timer) => timer.delay), [10_000]);
+
+	firstTransport.open();
+	assert.equal(timers.size, 0, 'opening the socket cancels its handshake timeout');
+	firstTransport.close();
+	assert.deepEqual([...timers.values()].map((timer) => timer.delay), [1800]);
+
+	const [reconnectTimerId, reconnectTimer] = timers.entries().next().value;
+	timers.delete(reconnectTimerId);
+	reconnectTimer.callback();
+	assert.equal(FakeWebSocket.instances.length, 2, 'one disconnect creates one replacement transport');
+	assert.deepEqual([...timers.values()].map((timer) => timer.delay), [10_000]);
+
+	FakeWebSocket.instances[1].open();
+	assert.equal(timers.size, 0, 'the replacement transport also clears its timeout on open');
+	assert.deepEqual(statuses, ['connecting', 'open', 'closed', 'connecting', 'open']);
+	client.close();
+});
+
+test('close cancels a pending handshake timeout and a scheduled reconnect', async (t) => {
+	let nextTimer = 1;
+	const timers = new Map();
+	const window = {
+		location: { protocol: 'http:', host: 'nearbit.test' },
+		setTimeout(callback, delay) {
+			const id = nextTimer++;
+			timers.set(id, { callback, delay });
+			return id;
+		},
+		clearTimeout(id) { timers.delete(id); }
+	};
+	const previousGlobals = {
+		window: globalThis.window,
+		WebSocket: globalThis.WebSocket
+	};
+	globalThis.window = window;
+	globalThis.WebSocket = FakeWebSocket;
+	FakeWebSocket.instances = [];
+	const clients = [];
+	t.after(() => {
+		for (const client of clients) client.close();
+		for (const [key, value] of Object.entries(previousGlobals)) {
+			if (value === undefined) delete globalThis[key];
+			else globalThis[key] = value;
+		}
+	});
+
+	const { createSocket } = await import('../public/js/socket.js?socket-lifecycle-close');
+	const pendingClient = createSocket({ onEvent() {}, onStatus() {} });
+	clients.push(pendingClient);
+	pendingClient.connect();
+	assert.deepEqual([...timers.values()].map((timer) => timer.delay), [10_000]);
+	FakeWebSocket.instances.at(-1).suppressCloseEvent = true;
+	pendingClient.close();
+	assert.equal(timers.size, 0, 'close() cancels the timeout without waiting for the close event');
+
+	const reconnectingClient = createSocket({ onEvent() {}, onStatus() {} });
+	clients.push(reconnectingClient);
+	reconnectingClient.connect();
+	const reconnectTransport = FakeWebSocket.instances.at(-1);
+	reconnectTransport.open();
+	reconnectTransport.close();
+	assert.deepEqual([...timers.values()].map((timer) => timer.delay), [1800]);
+	reconnectingClient.close();
+	assert.equal(timers.size, 0, 'closing after disconnect cancels the scheduled retry');
+	assert.equal(FakeWebSocket.instances.length, 2, 'no replacement transport is created after close');
 });
